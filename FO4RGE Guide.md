@@ -35,7 +35,7 @@ Players of your mod need **F4SE** and **RobCo Patcher** when your objects get a 
 
 ## 2. Installing FO4RGE
 
-1. Unzip the `FO4RGE` folder anywhere, for example `D:\Tools\FO4RGE`. Keep everything in it together: FO4RGE.exe needs the `stages` and `forgelib` folders next to it.
+1. Unzip the `FO4RGE` folder anywhere, for example `D:\Tools\FO4RGE`. Keep everything in it together: FO4RGE.exe needs the `_internal`, `stages` and `forgelib` folders next to it.
 2. Start **FO4RGE.exe**. You don't need Python.
    Windows may show *Windows protected your PC*, because FO4RGE.exe isn't signed by a paid certificate. Click **More info**, then **Run anyway**. Windows only asks the first time.
 3. Open the **Settings** tab. Press **Find automatically**, fix any path it couldn't find, then press **Save** and **Check**.

@@ -7,6 +7,7 @@ _menuscan/
 release/
 # built files
 FO4RGE.exe
+_internal/
 __pycache__/
 *.pyc
 # development probes (point at local files)

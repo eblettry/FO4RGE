@@ -12,9 +12,19 @@ echo Installing PyInstaller (once)...
 echo Building FO4RGE.exe, this takes a minute...
 set "ICON="
 if exist "%~dp0fo4rge.ico" set ICON=--icon "%~dp0fo4rge.ico"
-%PY% -m PyInstaller --noconfirm --onefile --windowed %ICON% --name FO4RGE --distpath "%~dp0." --workpath "%TEMP%\forge_exe_build" --specpath "%TEMP%\forge_exe_build" forge_gui.py || goto fail
+rem one folder, not one file: a one-file exe unpacks itself to a temp folder each start, which
+rem antivirus programs (and Nexus's upload scan) often flag as suspicious
+set "DIST=%TEMP%\forge_exe_build\dist"
+if exist "%DIST%" rmdir /s /q "%DIST%"
+%PY% -m PyInstaller --noconfirm --onedir --windowed %ICON% --name FO4RGE --distpath "%DIST%" --workpath "%TEMP%\forge_exe_build" --specpath "%TEMP%\forge_exe_build" forge_gui.py || goto fail
+if exist "%~dp0FO4RGE.exe" del /q "%~dp0FO4RGE.exe" || goto fail
+if exist "%~dp0_internal" rmdir /s /q "%~dp0_internal"
+rem robocopy, not move: move can't take a folder from the temp drive to another drive
+robocopy "%DIST%\FO4RGE" "%~dp0." /e /move /njh /njs /ndl /nfl /np >nul
+if errorlevel 8 goto fail
 echo.
-echo Done: FO4RGE.exe is in this folder. Keep it here, next to forge.py, stages, forgelib and projects.
+echo Done: FO4RGE.exe and its _internal folder are in this folder. Keep them here, next to
+echo forge.py, stages, forgelib and projects.
 if /i not "%~1"=="nopause" pause
 exit /b 0
 :nopy
