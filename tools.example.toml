@@ -1,0 +1,5 @@
+# copy to tools.toml and fix the paths (use single quotes so backslashes stay as they are)
+blender  = 'C:\Program Files\Blender Foundation\Blender 5.3\blender.exe'
+texconv  = 'D:\Tools\texconv.exe'
+xedit    = 'D:\Tools\FO4Edit\FO4Edit.exe'
+data_dir = 'C:\Program Files (x86)\Steam\steamapps\common\Fallout 4\Data'

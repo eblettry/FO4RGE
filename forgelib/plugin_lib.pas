@@ -1,0 +1,1330 @@
+{ forge plugin library: FO4Edit script code. forge appends a generated Initialize that calls these.
+  Everything is matched by EditorID, so running it again updates records instead of duplicating
+  them, and FormIDs stay stable. Results go to a text file that forge reads back. }
+unit ForgePlugin;
+
+var
+  plugin, kw, menuList, subList: IInterface;
+  placeKind, placeFile, placeHex, placeLabel: string;
+  robcoSL, logSL, compNames, compCounts, seatX, seatY, seatZ, seatH, perkList, propAV, propVal: TStringList;
+  problems: integer;
+  resultPath, swapEdid: string;
+  curSwap: IInterface;
+
+procedure Say(s: string);
+begin
+  AddMessage('[forge] ' + s);
+  logSL.Add(s);
+end;
+
+procedure Problem(s: string);
+begin
+  Inc(problems);
+  Say('!! ' + s);
+end;
+
+function GameMaster: IInterface;
+var
+  i: integer;
+begin
+  Result := nil;
+  for i := 0 to FileCount - 1 do
+    if SameText(GetFileName(FileByIndex(i)), 'Fallout4.esm') then begin
+      Result := FileByIndex(i);
+      Exit;
+    end;
+end;
+
+function FindRec(sig, edid: string): IInterface;
+var
+  i: integer;
+  g, r: IInterface;
+begin
+  Result := nil;
+  for i := 0 to FileCount - 1 do begin
+    g := GroupBySignature(FileByIndex(i), sig);
+    if not Assigned(g) then Continue;
+    r := MainRecordByEditorID(g, edid);
+    if Assigned(r) then Result := r;
+  end;
+end;
+
+function Own(sig, edid: string): IInterface;
+begin
+  Result := MainRecordByEditorID(GroupBySignature(plugin, sig), edid);
+end;
+
+// lights are copied from a vanilla one whose record type we don't know beforehand
+function OwnAny(sig, edid: string): IInterface;
+begin
+  Result := Own(sig, edid);
+  if Assigned(Result) then Exit;
+  Result := Own('LIGH', edid);
+  if not Assigned(Result) then Result := Own('DOOR', edid);
+  if not Assigned(Result) then Result := Own('ACTI', edid);
+  if not Assigned(Result) then Result := Own('MSTT', edid);
+  if not Assigned(Result) then Result := Own('STAT', edid);
+  if not Assigned(Result) then Result := Own('FURN', edid);
+end;
+
+function NewRec(sig, edid: string): IInterface;
+var
+  g: IInterface;
+begin
+  g := GroupBySignature(plugin, sig);
+  if not Assigned(g) then g := Add(plugin, sig, True);
+  Result := Add(g, sig, True);
+  SetElementEditValues(Result, 'EDID', edid);
+end;
+
+function RefHex(r: IInterface): string;
+begin
+  Result := IntToHex(GetLoadOrderFormID(r), 8);
+end;
+
+// file-local ID as RobCo Patcher wants it (ESL plugins: the last 3 hex digits)
+function LocalHex(r: IInterface): string;
+begin
+  if (GetLoadOrderFormID(r) shr 24) = $FE then
+    Result := IntToHex(GetLoadOrderFormID(r) and $00000FFF, 1)
+  else
+    Result := IntToHex(GetLoadOrderFormID(r) and $00FFFFFF, 1);
+end;
+
+procedure ForgeBegin(fileName: string; esl: boolean; resPath: string);
+var
+  i: integer;
+begin
+  logSL := TStringList.Create;
+  robcoSL := TStringList.Create;
+  compNames := TStringList.Create;
+  compCounts := TStringList.Create;
+  seatX := TStringList.Create; seatY := TStringList.Create;
+  seatZ := TStringList.Create; seatH := TStringList.Create;
+  perkList := TStringList.Create;
+  propAV := TStringList.Create; propVal := TStringList.Create;
+  problems := 0;
+  resultPath := resPath;
+  plugin := nil;
+  for i := 0 to FileCount - 1 do
+    if SameText(GetFileName(FileByIndex(i)), fileName) then plugin := FileByIndex(i);
+  if Assigned(plugin) then
+    Say('updating ' + fileName)
+  else begin
+    plugin := AddNewFileName(fileName, esl);
+    Say('created ' + fileName);
+  end;
+  if not Assigned(plugin) then begin
+    Problem('could not open or create ' + fileName);
+    Exit;
+  end;
+  if esl and not GetIsESL(plugin) then SetIsESL(plugin, True);
+  AddMasterIfMissing(plugin, 'Fallout4.esm');
+end;
+
+function ForgeOK: boolean;
+begin
+  Result := Assigned(plugin) and (problems = 0);
+end;
+
+// ---------------------------------------------------------------- material swaps
+procedure SwapBegin(edid: string);
+begin
+  swapEdid := edid;
+  curSwap := Own('MSWP', edid);
+  if not Assigned(curSwap) then curSwap := NewRec('MSWP', edid);
+  RemoveElement(curSwap, 'Material Substitutions');
+end;
+
+procedure SwapPair(orig, repl: string);
+var
+  subs, s: IInterface;
+begin
+  subs := ElementByPath(curSwap, 'Material Substitutions');
+  if not Assigned(subs) then begin
+    subs := Add(curSwap, 'Material Substitutions', True);
+    s := ElementByIndex(subs, 0);
+  end else
+    s := ElementAssign(subs, HighInteger, nil, False);
+  SetElementEditValues(s, 'BNAM', orig);
+  SetElementEditValues(s, 'SNAM', repl);
+end;
+
+procedure SwapEnd;
+begin
+  Say('swap ' + swapEdid + ': ' + IntToStr(ElementCount(ElementByPath(curSwap, 'Material Substitutions'))) +
+      ' material(s)');
+end;
+
+// ---------------------------------------------------------------- statics
+procedure MakeStatic(edid, nm, model, swap: string; useBounds: boolean; x1, y1, z1, x2, y2, z2: integer);
+var
+  rec, sw: IInterface;
+  isNew: boolean;
+  s: string;
+begin
+  rec := Own('STAT', edid);
+  isNew := not Assigned(rec);
+  if isNew then rec := NewRec('STAT', edid);
+  if useBounds then begin
+    if not Assigned(ElementByPath(rec, 'OBND')) then Add(rec, 'OBND', True);
+    SetElementNativeValues(rec, 'OBND\X1', x1); SetElementNativeValues(rec, 'OBND\Y1', y1);
+    SetElementNativeValues(rec, 'OBND\Z1', z1); SetElementNativeValues(rec, 'OBND\X2', x2);
+    SetElementNativeValues(rec, 'OBND\Y2', y2); SetElementNativeValues(rec, 'OBND\Z2', z2);
+  end else if isNew then
+    Problem(edid + ': new static without bounds (run the nif stage first)');
+  if not Assigned(ElementByPath(rec, 'Model')) then Add(rec, 'Model', True);
+  SetElementEditValues(rec, 'Model\MODL', model);
+  if swap <> '' then begin
+    sw := Own('MSWP', swap);
+    if not Assigned(sw) then begin
+      Problem(edid + ': material swap ' + swap + ' not found');
+      Exit;
+    end;
+    if not Assigned(ElementByPath(rec, 'Model\MODS')) then Add(ElementByPath(rec, 'Model'), 'MODS', True);
+    SetElementEditValues(rec, 'Model\MODS', RefHex(sw));
+  end else
+    RemoveElement(ElementByPath(rec, 'Model'), 'MODS');
+  if not Assigned(ElementByPath(rec, 'FULL')) then Add(rec, 'FULL', True);
+  SetElementEditValues(rec, 'FULL', nm);
+  if isNew and not Assigned(ElementByPath(rec, 'DNAM')) then Add(rec, 'DNAM', True);
+  if isNew then s := ' (new)' else s := '';
+  Say('static ' + edid + ' "' + GetElementEditValues(rec, 'FULL') + '" ' + model +
+      ' swap "' + GetElementEditValues(rec, 'Model\MODS') + '"' + s);
+end;
+
+// ---------------------------------------------------------------- workshop bonuses
+// PropAdd('Safety|Defense', 2000): an actor value (first EditorID that exists) and value x 1000
+procedure PropAdd(avs: string; v: integer);
+begin
+  propAV.Add(avs); propVal.Add(IntToStr(v));
+end;
+
+function FindAV(avs: string): IInterface;
+var
+  rest, one: string;
+  k: integer;
+begin
+  Result := nil;
+  rest := avs;
+  while rest <> '' do begin
+    k := Pos('|', rest);
+    if k > 0 then begin
+      one := Copy(rest, 1, k - 1);
+      rest := Copy(rest, k + 1, Length(rest));
+    end else begin
+      one := rest;
+      rest := '';
+    end;
+    Result := FindRec('AVIF', one);
+    if Assigned(Result) then Exit;
+  end;
+end;
+
+// the base object's Properties: what it adds to the settlement (Defense, Water...)
+procedure ApplyProps(sig, edid: string; copied: boolean);
+var
+  rec, lst, e, av: IInterface;
+  i: integer;
+  s: string;
+begin
+  rec := OwnAny(sig, edid);
+  if not Assigned(rec) then begin
+    propAV.Clear; propVal.Clear;
+    Exit;
+  end;
+  if propAV.Count = 0 then begin
+    if not copied then RemoveElement(rec, 'PRPS');    // copied vanilla records keep theirs
+    Exit;
+  end;
+  RemoveElement(rec, 'PRPS');
+  lst := Add(rec, 'PRPS', True);
+  propAV.Add('WorkshopResourceObject'); propVal.Add('1000');   // makes the game count it
+  s := '';
+  for i := 0 to propAV.Count - 1 do begin
+    av := FindAV(propAV[i]);
+    if not Assigned(av) then begin
+      Problem(edid + ': actor value ' + propAV[i] + ' not found');
+      Continue;
+    end;
+    AddMasterIfMissing(plugin, GetFileName(GetFile(av)));
+    if (ElementCount(lst) > 0) and (s = '') then e := ElementByIndex(lst, 0)
+    else e := ElementAssign(lst, HighInteger, nil, False);
+    SetElementEditValues(e, 'Actor Value', RefHex(av));
+    SetElementNativeValues(e, 'Value', StrToInt(propVal[i]) / 1000);
+    if s <> '' then s := s + ', ';
+    s := s + EditorID(av) + ' ' + FloatToStr(StrToInt(propVal[i]) / 1000);
+  end;
+  Say(edid + ' gives: ' + s);
+  propAV.Clear; propVal.Clear;
+end;
+
+// ---------------------------------------------------------------- lights
+function HasAV(r: IInterface; av: string): boolean;
+var
+  lst: IInterface;
+  i: integer;
+begin
+  Result := False;
+  lst := ElementByPath(r, 'PRPS');
+  if not Assigned(lst) then Exit;
+  for i := 0 to ElementCount(lst) - 1 do
+    if SameText(EditorID(LinksTo(ElementByPath(ElementByIndex(lst, i), 'Actor Value'))), av) then begin
+      Result := True;
+      Exit;
+    end;
+end;
+
+// a vanilla light the workshop can build: the one named, else a light record that needs power
+// (or doesn't), preferring one whose name has the hint in it (ceiling, lamp...)
+function LightTemplate(want, hint: string; powered: boolean): IInterface;
+var
+  g, r, t, best: IInterface;
+  j, sc, bestSc: integer;
+  low: string;
+begin
+  Result := nil;
+  if want <> '' then begin
+    Result := FindRec('LIGH', want);
+    if not Assigned(Result) then Result := FindRec('ACTI', want);
+    if not Assigned(Result) then Result := FindRec('MSTT', want);
+    if not Assigned(Result) then Problem('light to copy from, ' + want + ', not found');
+    Exit;
+  end;
+  best := nil; bestSc := -1;
+  g := GroupBySignature(GameMaster, 'COBJ');
+  for j := 0 to ElementCount(g) - 1 do begin
+    r := ElementByIndex(g, j);
+    if Pos('workshop_co_', LowerCase(EditorID(r))) <> 1 then Continue;
+    t := LinksTo(ElementByPath(r, 'CNAM'));
+    if not Assigned(t) then Continue;
+    low := LowerCase(EditorID(t));
+    if (Signature(t) <> 'LIGH') and (Pos('light', low) = 0) and (Pos('lamp', low) = 0) then Continue;
+    sc := 0;
+    if Signature(t) = 'LIGH' then sc := sc + 8;
+    if HasAV(t, 'PowerRequired') = powered then sc := sc + 4;
+    if (hint <> '') and (Pos(hint, low) > 0) then sc := sc + 2;
+    if Assigned(ElementByPath(t, 'Model')) then sc := sc + 1;
+    if sc > bestSc then begin
+      best := t;
+      bestSc := sc;
+    end;
+  end;
+  Result := best;
+  if not Assigned(Result) then Problem('no buildable vanilla light to copy: set "Copy from" on the object');
+end;
+
+// r, g, b, radius, fade: -1 = keep the vanilla light's value; fade is x 100
+procedure MakeLight(edid, nm, model, swap, templ, hint: string; powered, useBounds: boolean;
+                    x1, y1, z1, x2, y2, z2, cr, cg, cb, radius, fade: integer);
+var
+  rec, t, sw: IInterface;
+  isNew: boolean;
+  s: string;
+begin
+  rec := OwnAny('LIGH', edid);
+  isNew := not Assigned(rec);
+  if isNew then begin
+    t := LightTemplate(templ, hint, powered);
+    if not Assigned(t) then Exit;
+    rec := wbCopyElementToFile(t, plugin, True, True);
+    if not Assigned(rec) then begin
+      Problem(edid + ': could not copy ' + EditorID(t));
+      Exit;
+    end;
+    SetElementEditValues(rec, 'EDID', edid);
+    s := 'no power';
+    if HasAV(t, 'PowerRequired') then s := 'needs power';
+    Say('light ' + edid + ': copied from ' + EditorID(t) + ' [' + Signature(t) + '], ' + s);
+  end;
+  if useBounds then begin
+    if not Assigned(ElementByPath(rec, 'OBND')) then Add(rec, 'OBND', True);
+    SetElementNativeValues(rec, 'OBND\X1', x1); SetElementNativeValues(rec, 'OBND\Y1', y1);
+    SetElementNativeValues(rec, 'OBND\Z1', z1); SetElementNativeValues(rec, 'OBND\X2', x2);
+    SetElementNativeValues(rec, 'OBND\Y2', y2); SetElementNativeValues(rec, 'OBND\Z2', z2);
+  end;
+  RemoveElement(rec, 'Model');
+  Add(rec, 'Model', True);
+  SetElementEditValues(rec, 'Model\MODL', model);
+  if swap <> '' then begin
+    sw := Own('MSWP', swap);
+    if Assigned(sw) then begin
+      Add(ElementByPath(rec, 'Model'), 'MODS', True);
+      SetElementEditValues(rec, 'Model\MODS', RefHex(sw));
+    end else Problem(edid + ': material swap ' + swap + ' not found');
+  end;
+  if not Assigned(ElementByPath(rec, 'FULL')) then Add(rec, 'FULL', True);
+  SetElementEditValues(rec, 'FULL', nm);
+  if Signature(rec) = 'LIGH' then begin
+    if cr >= 0 then begin
+      SetElementNativeValues(rec, 'DATA\Color\Red', cr);
+      SetElementNativeValues(rec, 'DATA\Color\Green', cg);
+      SetElementNativeValues(rec, 'DATA\Color\Blue', cb);
+    end;
+    if radius >= 0 then SetElementNativeValues(rec, 'DATA\Radius', radius);
+    if fade >= 0 then begin
+      if not Assigned(ElementByPath(rec, 'FNAM')) then Add(rec, 'FNAM', True);
+      SetElementNativeValues(rec, 'FNAM', fade / 100);
+    end;
+    Say('light ' + edid + ' "' + nm + '" ' + model + ': colour ' + GetElementEditValues(rec, 'DATA\Color\Red') + ',' +
+        GetElementEditValues(rec, 'DATA\Color\Green') + ',' + GetElementEditValues(rec, 'DATA\Color\Blue') +
+        ', radius ' + GetElementEditValues(rec, 'DATA\Radius') + ', brightness ' + GetElementEditValues(rec, 'FNAM'));
+  end else
+    Say('light ' + edid + ' "' + nm + '" ' + model + ' [' + Signature(rec) + ': colour/range come from the vanilla light]');
+end;
+
+// ---------------------------------------------------------------- containers
+// a vanilla container to copy sounds, flags and scripts from: the one named, else one the
+// workshop can build (a footlocker if there is one)
+function ContainerTemplate(want: string): IInterface;
+var
+  g, r, t: IInterface;
+  j: integer;
+begin
+  Result := nil;
+  if want <> '' then begin
+    Result := FindRec('CONT', want);
+    if not Assigned(Result) then Problem('container to copy from, ' + want + ', not found');
+    Exit;
+  end;
+  g := GroupBySignature(GameMaster, 'COBJ');
+  for j := 0 to ElementCount(g) - 1 do begin
+    r := ElementByIndex(g, j);
+    if Pos('workshop_co_', LowerCase(EditorID(r))) <> 1 then Continue;
+    t := LinksTo(ElementByPath(r, 'CNAM'));
+    if not Assigned(t) then Continue;
+    if Signature(t) <> 'CONT' then Continue;
+    if not Assigned(Result) then Result := t;
+    if Pos('footlocker', LowerCase(EditorID(t))) > 0 then begin
+      Result := t;
+      Exit;
+    end;
+  end;
+  if not Assigned(Result) then
+    Problem('no buildable vanilla container to copy: set "Copy from" on the object');
+end;
+
+procedure MakeContainer(edid, nm, model, swap, templ: string; useBounds: boolean; x1, y1, z1, x2, y2, z2: integer);
+var
+  rec, sw, t: IInterface;
+  isNew: boolean;
+  s: string;
+  fl: integer;
+begin
+  rec := Own('CONT', edid);
+  isNew := not Assigned(rec);
+  if isNew then begin
+    t := ContainerTemplate(templ);
+    if not Assigned(t) then Exit;
+    rec := wbCopyElementToFile(t, plugin, True, True);
+    if not Assigned(rec) then begin
+      Problem(edid + ': could not copy ' + EditorID(t));
+      Exit;
+    end;
+    SetElementEditValues(rec, 'EDID', edid);
+    Say('container ' + edid + ': sounds and settings from ' + EditorID(t));
+  end;
+  RemoveElement(rec, 'Items');                 // starts empty
+  RemoveElement(rec, 'COCT');
+  if useBounds then begin
+    if not Assigned(ElementByPath(rec, 'OBND')) then Add(rec, 'OBND', True);
+    SetElementNativeValues(rec, 'OBND\X1', x1); SetElementNativeValues(rec, 'OBND\Y1', y1);
+    SetElementNativeValues(rec, 'OBND\Z1', z1); SetElementNativeValues(rec, 'OBND\X2', x2);
+    SetElementNativeValues(rec, 'OBND\Y2', y2); SetElementNativeValues(rec, 'OBND\Z2', z2);
+  end else if isNew then
+    Problem(edid + ': new container without bounds (run the Model stage first)');
+  RemoveElement(rec, 'Model');                 // drop the template's model data
+  Add(rec, 'Model', True);
+  SetElementEditValues(rec, 'Model\MODL', model);
+  if swap <> '' then begin
+    sw := Own('MSWP', swap);
+    if not Assigned(sw) then begin
+      Problem(edid + ': material swap ' + swap + ' not found');
+      Exit;
+    end;
+    Add(ElementByPath(rec, 'Model'), 'MODS', True);
+    SetElementEditValues(rec, 'Model\MODS', RefHex(sw));
+  end;
+  if not Assigned(ElementByPath(rec, 'FULL')) then Add(rec, 'FULL', True);
+  SetElementEditValues(rec, 'FULL', nm);
+  if Assigned(ElementByPath(rec, 'DATA\Flags')) then begin
+    fl := GetElementNativeValues(rec, 'DATA\Flags');
+    if (fl and 2) <> 0 then                    // Respawns off: player storage keeps what's put in
+      SetElementNativeValues(rec, 'DATA\Flags', fl - 2);
+  end;
+  if isNew then s := ' (new)' else s := '';
+  Say('container ' + edid + ' "' + GetElementEditValues(rec, 'FULL') + '" ' + model +
+      ' swap "' + GetElementEditValues(rec, 'Model\MODS') + '"' + s);
+end;
+
+// ---------------------------------------------------------------- switches
+// a vanilla power switch to copy (keywords, power connection, sounds, scripts): the one named,
+// else a buildable activator with a switch model that makes no power of its own (the interior
+// fuseboxes share the switch box model but are generators), best one with Switch in its EditorID
+function SwitchScore(t: IInterface): integer;
+var
+  m, e: string;
+begin
+  Result := 0;
+  if Signature(t) <> 'ACTI' then Exit;
+  if HasAV(t, 'PowerGenerated') then Exit;
+  m := LowerCase(GetElementEditValues(t, 'Model\MODL'));
+  e := LowerCase(EditorID(t));
+  if Pos('switch', m) = 0 then Exit;
+  Result := 1;
+  if Pos('switch', e) > 0 then Result := Result + 2;
+  if Pos('powerswitchbox', m) > 0 then Result := Result + 1;
+  if Pos('fusebox', e) > 0 then Result := Result - 2;
+  if Result < 1 then Result := 1;
+end;
+
+function SwitchTemplate(want: string): IInterface;
+var
+  g, r, t: IInterface;
+  j, best, sc: integer;
+begin
+  Result := nil;
+  if want <> '' then begin
+    Result := FindRec('ACTI', want);
+    if not Assigned(Result) then Problem('switch to copy from, ' + want + ', not found');
+    Exit;
+  end;
+  best := 0;
+  g := GroupBySignature(GameMaster, 'COBJ');
+  for j := 0 to ElementCount(g) - 1 do begin
+    r := ElementByIndex(g, j);
+    if Pos('workshop_co_', LowerCase(EditorID(r))) <> 1 then Continue;
+    t := LinksTo(ElementByPath(r, 'CNAM'));
+    if not Assigned(t) then Continue;
+    sc := SwitchScore(t);
+    if sc > best then begin
+      best := sc;
+      Result := t;
+    end;
+  end;
+  if not Assigned(Result) then
+    Problem('no buildable vanilla power switch to copy: set "Copy from" on the object');
+end;
+
+procedure MakeSwitch(edid, nm, model, swap, templ: string; useBounds: boolean; x1, y1, z1, x2, y2, z2: integer);
+var
+  rec, sw, t: IInterface;
+  isNew: boolean;
+begin
+  rec := Own('ACTI', edid);
+  if Assigned(rec) and HasAV(rec, 'PowerGenerated') and (templ = '') then begin
+    // made by an earlier FO4RGE from a fusebox, which generates power: make it again
+    Say('switch ' + edid + ': was copied from a power source (it gave the settlement power); '
+        + 'copying a real switch instead');
+    Remove(rec);
+    rec := nil;
+  end;
+  isNew := not Assigned(rec);
+  if isNew then begin
+    t := SwitchTemplate(templ);
+    if not Assigned(t) then Exit;
+    rec := wbCopyElementToFile(t, plugin, True, True);
+    if not Assigned(rec) then begin
+      Problem(edid + ': could not copy ' + EditorID(t));
+      Exit;
+    end;
+    SetElementEditValues(rec, 'EDID', edid);
+    Say('switch ' + edid + ': power, sounds and settings from ' + EditorID(t) + ' (' +
+        GetElementEditValues(t, 'Model\MODL') + ')');
+  end;
+  if useBounds then begin
+    if not Assigned(ElementByPath(rec, 'OBND')) then Add(rec, 'OBND', True);
+    SetElementNativeValues(rec, 'OBND\X1', x1); SetElementNativeValues(rec, 'OBND\Y1', y1);
+    SetElementNativeValues(rec, 'OBND\Z1', z1); SetElementNativeValues(rec, 'OBND\X2', x2);
+    SetElementNativeValues(rec, 'OBND\Y2', y2); SetElementNativeValues(rec, 'OBND\Z2', z2);
+  end else if isNew then
+    Problem(edid + ': new switch without bounds (run the Model stage first)');
+  RemoveElement(rec, 'Model');
+  Add(rec, 'Model', True);
+  SetElementEditValues(rec, 'Model\MODL', model);
+  if swap <> '' then begin
+    sw := Own('MSWP', swap);
+    if Assigned(sw) then begin
+      Add(ElementByPath(rec, 'Model'), 'MODS', True);
+      SetElementEditValues(rec, 'Model\MODS', RefHex(sw));
+    end else Problem(edid + ': material swap ' + swap + ' not found');
+  end;
+  if not Assigned(ElementByPath(rec, 'FULL')) then Add(rec, 'FULL', True);
+  SetElementEditValues(rec, 'FULL', nm);
+  Say('switch ' + edid + ' "' + nm + '" ' + model);
+end;
+
+// ---------------------------------------------------------------- doors
+// a vanilla door to copy (open/close sounds, flags): the one named, else a buildable single door
+// (not a double, sliding or garage door unless nothing else is buildable)
+function DoorScore(t: IInterface): integer;
+var
+  m, e: string;
+begin
+  Result := 0;
+  if Signature(t) <> 'DOOR' then Exit;
+  m := LowerCase(GetElementEditValues(t, 'Model\MODL'));
+  e := LowerCase(EditorID(t));
+  Result := 3;
+  if Pos('door', m) > 0 then Result := Result + 1;
+  if (Pos('double', e + m) > 0) or (Pos('garage', e + m) > 0) or (Pos('sliding', e + m) > 0) or
+     (Pos('gate', e + m) > 0) then Result := Result - 2;
+end;
+
+function DoorTemplate(want: string; garage: boolean): IInterface;
+var
+  g, r, t: IInterface;
+  j, best, sc: integer;
+  m: string;
+begin
+  Result := nil;
+  if want <> '' then begin
+    Result := FindRec('DOOR', want);
+    if not Assigned(Result) then Problem('door to copy from, ' + want + ', not found');
+    Exit;
+  end;
+  if garage then begin              // garage doors aren't buildable in vanilla: the game's own one
+    best := 0;
+    g := GroupBySignature(GameMaster, 'DOOR');
+    for j := 0 to ElementCount(g) - 1 do begin
+      t := ElementByIndex(g, j);
+      m := LowerCase(GetElementEditValues(t, 'Model\MODL'));
+      sc := 0;
+      if Pos('garage', m) > 0 then sc := 1;
+      if Pos('doorgarage', m) > 0 then sc := 2;
+      if Pos('doorgaragedeco01', m) > 0 then sc := 3;
+      if sc > best then begin
+        best := sc;
+        Result := t;
+      end;
+    end;
+    if Assigned(Result) then Exit;
+  end;
+  best := 0;
+  g := GroupBySignature(GameMaster, 'COBJ');
+  for j := 0 to ElementCount(g) - 1 do begin
+    r := ElementByIndex(g, j);
+    if Pos('workshop_co_', LowerCase(EditorID(r))) <> 1 then Continue;
+    t := LinksTo(ElementByPath(r, 'CNAM'));
+    if not Assigned(t) then Continue;
+    sc := DoorScore(t);
+    if sc > best then begin
+      best := sc;
+      Result := t;
+    end;
+  end;
+  if not Assigned(Result) then
+    Problem('no buildable vanilla door to copy: set "Copy from" on the object');
+end;
+
+procedure MakeDoor(edid, nm, model, swap, templ: string; garage, useBounds: boolean; x1, y1, z1, x2, y2, z2: integer);
+var
+  rec, sw, t: IInterface;
+  isNew: boolean;
+begin
+  rec := Own('DOOR', edid);
+  isNew := not Assigned(rec);
+  if isNew then begin
+    t := DoorTemplate(templ, garage);
+    if not Assigned(t) then Exit;
+    rec := wbCopyElementToFile(t, plugin, True, True);
+    if not Assigned(rec) then begin
+      Problem(edid + ': could not copy ' + EditorID(t));
+      Exit;
+    end;
+    SetElementEditValues(rec, 'EDID', edid);
+    Say('door ' + edid + ': sounds and settings from ' + EditorID(t) + ' (' +
+        GetElementEditValues(t, 'Model\MODL') + ')');
+  end;
+  if useBounds then begin
+    if not Assigned(ElementByPath(rec, 'OBND')) then Add(rec, 'OBND', True);
+    SetElementNativeValues(rec, 'OBND\X1', x1); SetElementNativeValues(rec, 'OBND\Y1', y1);
+    SetElementNativeValues(rec, 'OBND\Z1', z1); SetElementNativeValues(rec, 'OBND\X2', x2);
+    SetElementNativeValues(rec, 'OBND\Y2', y2); SetElementNativeValues(rec, 'OBND\Z2', z2);
+  end else if isNew then
+    Problem(edid + ': new door without bounds (run the Model stage first)');
+  RemoveElement(rec, 'Model');
+  Add(rec, 'Model', True);
+  SetElementEditValues(rec, 'Model\MODL', model);
+  if swap <> '' then begin
+    sw := Own('MSWP', swap);
+    if Assigned(sw) then begin
+      Add(ElementByPath(rec, 'Model'), 'MODS', True);
+      SetElementEditValues(rec, 'Model\MODS', RefHex(sw));
+    end else Problem(edid + ': material swap ' + swap + ' not found');
+  end;
+  if not Assigned(ElementByPath(rec, 'FULL')) then Add(rec, 'FULL', True);
+  SetElementEditValues(rec, 'FULL', nm);
+  Say('door ' + edid + ' "' + nm + '" ' + model);
+end;
+
+// ---------------------------------------------------------------- furniture
+// seats come in as whole numbers (hundredths of a game unit, ten-thousandths of a radian) so
+// no decimal comma or point can be misread
+procedure SeatAdd(x, y, z, h: integer);
+begin
+  seatX.Add(IntToStr(x)); seatY.Add(IntToStr(y)); seatZ.Add(IntToStr(z)); seatH.Add(IntToStr(h));
+end;
+
+function FirstMarkerType(r: IInterface): integer;
+var
+  a: IInterface;
+begin
+  Result := -1;
+  a := ElementByPath(r, 'Marker Entry Points');
+  if Assigned(a) and (ElementCount(a) > 0) then
+    Result := GetElementNativeValues(ElementByIndex(a, 0), 'Type');
+end;
+
+// sleep furniture: the 'Is Sleep Furniture' flag (top bit of MNAM), a Lay marker, or a bed-like name
+function IsBedLike(t: IInterface): boolean;
+var
+  mn: Variant;
+  low: string;
+begin
+  Result := FirstMarkerType(t) = 2;
+  if Result then Exit;
+  if Assigned(ElementByPath(t, 'MNAM')) then begin
+    mn := GetElementNativeValues(t, 'MNAM');
+    Result := (mn < 0) or (mn >= 2147483648.0);
+    if Result then Exit;
+  end;
+  low := LowerCase(EditorID(t));
+  Result := (Pos('bed', low) > 0) or (Pos('sleepingbag', low) > 0) or (Pos('mattress', low) > 0);
+end;
+
+// a vanilla chair (mtype 1 = Sit) or bed (2 = Lay) the workshop can build: the one named,
+// else one whose first marker is of that type (a chair, or a raised bed, if there is one)
+function FurnitureTemplate(want: string; mtype: integer): IInterface;
+var
+  g, r, t: IInterface;
+  j: integer;
+  low: string;
+begin
+  Result := nil;
+  if want <> '' then begin
+    Result := FindRec('FURN', want);
+    if not Assigned(Result) then Problem('furniture to copy from, ' + want + ', not found');
+    Exit;
+  end;
+  g := GroupBySignature(GameMaster, 'COBJ');
+  for j := 0 to ElementCount(g) - 1 do begin
+    r := ElementByIndex(g, j);
+    if Pos('workshop_co_', LowerCase(EditorID(r))) <> 1 then Continue;
+    t := LinksTo(ElementByPath(r, 'CNAM'));
+    if not Assigned(t) then Continue;
+    if Signature(t) <> 'FURN' then Continue;
+    if (mtype = 2) and not IsBedLike(t) then Continue;
+    if (mtype <> 2) and (FirstMarkerType(t) <> mtype) then Continue;
+    if not Assigned(Result) then Result := t;
+    low := LowerCase(EditorID(t));
+    if (mtype = 1) and (Pos('chair', low) > 0) then begin
+      Result := t;
+      Exit;
+    end;
+    if (mtype = 2) and (Pos('bed', low) > 0) and (Pos('sleepingbag', low) = 0) and (Pos('mattress', low) = 0)
+       and (Pos('bunk', low) = 0) and (Pos('double', low) = 0) then begin
+      Result := t;
+      Exit;
+    end;
+  end;
+  if (not Assigned(Result)) and (mtype = 2) then begin   // no buildable one: any vanilla bed
+    g := GroupBySignature(GameMaster, 'FURN');
+    for j := 0 to ElementCount(g) - 1 do begin
+      t := ElementByIndex(g, j);
+      low := LowerCase(EditorID(t));
+      if IsBedLike(t) and (Pos('bed', low) > 0) and (Pos('npc', low) = 0) then begin
+        Result := t;
+        Break;
+      end;
+    end;
+  end;
+  if not Assigned(Result) then begin
+    if mtype = 2 then Problem('no buildable vanilla bed to copy: set "Copy from" on the object')
+    else Problem('no buildable vanilla chair to copy: set "Copy from" on the object');
+  end;
+end;
+
+// a list with exactly n entries; path is its name, sig what adds one
+function SizeList(rec: IInterface; path, sig: string; n: integer): IInterface;
+begin
+  Result := ElementByPath(rec, path);
+  if not Assigned(Result) then begin
+    if n = 0 then Exit;
+    Add(rec, sig, True);
+    Result := ElementByPath(rec, path);
+  end;
+  if not Assigned(Result) then Exit;
+  while ElementCount(Result) > n do RemoveByIndex(Result, ElementCount(Result) - 1, True);
+  while ElementCount(Result) < n do ElementAssign(Result, HighInteger, nil, False);
+end;
+
+procedure MakeFurniture(edid, nm, model, swap, templ: string; useBounds: boolean; x1, y1, z1, x2, y2, z2, mtype: integer);
+var
+  rec, sw, t, lst, e: IInterface;
+  isNew: boolean;
+  s: string;
+  i, n, bits, b, kwid: integer;
+  mn, hiFlags: Variant;
+  entry, etypes: integer;
+  tz: double;
+  what: string;
+begin
+  n := seatX.Count;
+  if n = 0 then begin
+    Problem(edid + ': no seats (run the Model stage first)');
+    Exit;
+  end;
+  rec := Own('FURN', edid);
+  isNew := not Assigned(rec);
+  if isNew then begin
+    t := FurnitureTemplate(templ, mtype);
+    if not Assigned(t) then Exit;
+    rec := wbCopyElementToFile(t, plugin, True, True);
+    if not Assigned(rec) then begin
+      Problem(edid + ': could not copy ' + EditorID(t));
+      Exit;
+    end;
+    SetElementEditValues(rec, 'EDID', edid);
+    Say('furniture ' + edid + ': animations and settings from ' + EditorID(t));
+  end;
+  if useBounds then begin
+    if not Assigned(ElementByPath(rec, 'OBND')) then Add(rec, 'OBND', True);
+    SetElementNativeValues(rec, 'OBND\X1', x1); SetElementNativeValues(rec, 'OBND\Y1', y1);
+    SetElementNativeValues(rec, 'OBND\Z1', z1); SetElementNativeValues(rec, 'OBND\X2', x2);
+    SetElementNativeValues(rec, 'OBND\Y2', y2); SetElementNativeValues(rec, 'OBND\Z2', z2);
+  end else if isNew then
+    Problem(edid + ': new furniture without bounds (run the Model stage first)');
+  RemoveElement(rec, 'Model');
+  Add(rec, 'Model', True);
+  SetElementEditValues(rec, 'Model\MODL', model);
+  if swap <> '' then begin
+    sw := Own('MSWP', swap);
+    if not Assigned(sw) then begin
+      Problem(edid + ': material swap ' + swap + ' not found');
+      Exit;
+    end;
+    Add(ElementByPath(rec, 'Model'), 'MODS', True);
+    SetElementEditValues(rec, 'Model\MODS', RefHex(sw));
+  end;
+  if not Assigned(ElementByPath(rec, 'FULL')) then Add(rec, 'FULL', True);
+  SetElementEditValues(rec, 'FULL', nm);
+  // the sit animation keyword the vanilla chair uses, for every seat
+  kwid := 0;
+  lst := ElementByPath(rec, 'SNAM');
+  if Assigned(lst) and (ElementCount(lst) > 0) then
+    kwid := GetElementNativeValues(ElementByIndex(lst, 0), 'Keyword');
+  // which seats are active (low bits); keep the chair's other flags
+  bits := 0; b := 1;
+  for i := 1 to n do begin
+    bits := bits + b;
+    b := b * 2;
+  end;
+  if not Assigned(ElementByPath(rec, 'MNAM')) then Add(rec, 'MNAM', True);
+  mn := GetElementNativeValues(rec, 'MNAM');
+  hiFlags := mn - (mn mod 4194304);                   // bits 22+ are flags, not seats
+  SetElementNativeValues(rec, 'MNAM', hiFlags + bits);
+  lst := SizeList(rec, 'Markers', 'ENAM', n);
+  for i := 0 to n - 1 do
+    if Assigned(lst) then begin
+      e := ElementByIndex(lst, i);
+      SetElementNativeValues(e, 'ENAM', i);
+      if Assigned(ElementByPath(e, 'NAM0')) then SetElementNativeValues(e, 'NAM0\Disabled Points', 0);
+    end;
+  // what the copied vanilla bed uses for its first marker: how you get in, and how high you lie
+  entry := 1; etypes := 1; tz := 0;
+  if mtype = 2 then begin
+    entry := 12;                                       // Left + Right
+    lst := ElementByPath(rec, 'Marker Entry Points');
+    if Assigned(lst) and (ElementCount(lst) > 0) then
+      if GetElementNativeValues(ElementByIndex(lst, 0), 'Entry Points') <> 0 then
+        entry := GetElementNativeValues(ElementByIndex(lst, 0), 'Entry Points');
+    lst := ElementByPath(rec, 'SNAM');
+    if Assigned(lst) and (ElementCount(lst) > 0) then begin
+      tz := GetElementNativeValues(ElementByIndex(lst, 0), 'Offset Z');
+      if Assigned(ElementByPath(ElementByIndex(lst, 0), 'Entry Types')) then
+        etypes := GetElementNativeValues(ElementByIndex(lst, 0), 'Entry Types');
+      if etypes = 0 then etypes := entry;
+    end;
+  end;
+  lst := SizeList(rec, 'Marker Entry Points', 'FNPR', n);
+  for i := 0 to n - 1 do begin
+    e := ElementByIndex(lst, i);
+    SetElementNativeValues(e, 'Type', mtype);          // 1 Sit, 2 Lay
+    SetElementNativeValues(e, 'Entry Points', entry);  // chairs: Front
+  end;
+  lst := SizeList(rec, 'SNAM', 'SNAM', n);
+  for i := 0 to n - 1 do begin
+    e := ElementByIndex(lst, i);
+    SetElementNativeValues(e, 'Offset X', StrToInt(seatX[i]) / 100);
+    SetElementNativeValues(e, 'Offset Y', StrToInt(seatY[i]) / 100);
+    if StrToInt(seatZ[i]) = -999999 then SetElementNativeValues(e, 'Offset Z', tz)
+    else SetElementNativeValues(e, 'Offset Z', StrToInt(seatZ[i]) / 100);
+    // FO4Edit shows and takes this angle in degrees (it stores radians): heading is radians x 10000
+    SetElementNativeValues(e, 'Rotation Z', StrToInt(seatH[i]) / 10000 * 57.2957795131);
+    if kwid <> 0 then SetElementNativeValues(e, 'Keyword', kwid);
+    if Assigned(ElementByPath(e, 'Entry Types')) then SetElementNativeValues(e, 'Entry Types', etypes);
+  end;
+  seatX.Clear; seatY.Clear; seatZ.Clear; seatH.Clear;
+  if isNew then s := ' (new)' else s := '';
+  if mtype = 2 then what := ' sleeper(s), height ' + GetElementEditValues(ElementByIndex(ElementByPath(rec, 'SNAM'), 0), 'Offset Z') + ', turned '
+  else what := ' seat(s), first seat turned ';
+  Say('furniture ' + edid + ' "' + GetElementEditValues(rec, 'FULL') + '" ' + model + ', ' + IntToStr(n) +
+      what + GetElementEditValues(ElementByIndex(ElementByPath(rec, 'SNAM'), 0), 'Rotation Z') +
+      ' deg, keyword "' + GetElementEditValues(ElementByIndex(ElementByPath(rec, 'SNAM'), 0), 'Keyword') + '"' + s);
+end;
+
+// ---------------------------------------------------------------- workshop tab
+function ParentList(want: cardinal): IInterface;
+var
+  flsts, f, ents: IInterface;
+  j, k: integer;
+begin
+  Result := nil;
+  flsts := GroupBySignature(GameMaster, 'FLST');
+  for j := 0 to ElementCount(flsts) - 1 do begin
+    f := ElementByIndex(flsts, j);
+    ents := ElementByName(f, 'FormIDs');
+    for k := 0 to ElementCount(ents) - 1 do
+      if GetLoadOrderFormID(LinksTo(ElementByIndex(ents, k))) = want then begin
+        Result := f;
+        Exit;
+      end;
+  end;
+end;
+
+// the top-level build menu called menuName (e.g. Decorations): a list in the main workshop menu
+procedure FindMenu(menuName: string);
+var
+  flsts, f, p: IInterface;
+  j: integer;
+begin
+  menuList := nil;
+  flsts := GroupBySignature(GameMaster, 'FLST');
+  for j := 0 to ElementCount(flsts) - 1 do begin
+    f := ElementByIndex(flsts, j);
+    if not SameText(Trim(GetElementEditValues(f, 'FULL')), menuName) then Continue;
+    p := ParentList(GetLoadOrderFormID(f));
+    if Assigned(p) and not Assigned(ParentList(GetLoadOrderFormID(p))) then begin
+      menuList := f;
+      Say('menu ' + menuName + ' = ' + EditorID(f) + ' [' + LocalHex(f) + ']');
+      Exit;
+    end;
+  end;
+  Problem('no top-level workshop menu named "' + menuName + '"');
+end;
+
+// ---------------------------------------------------------------- menu picker
+// every workshop menu list in the load order (vanilla, DLC, mods), for FO4RGE's menu picker:
+// one line per list: L|file|id|EditorID|name, then a tab + sig|file|id|EditorID|name per entry
+// that is a sub-list or a menu category (a Recipe Filter keyword)
+function FindPlaced(sig, fileName, hex: string): IInterface;
+var
+  i, j: integer;
+  f, g, r: IInterface;
+begin
+  Result := nil;
+  for i := 0 to FileCount - 1 do begin
+    f := FileByIndex(i);
+    if not SameText(GetFileName(f), fileName) then Continue;
+    g := GroupBySignature(f, sig);
+    for j := 0 to ElementCount(g) - 1 do begin
+      r := ElementByIndex(g, j);
+      if IsMaster(r) and SameText(LocalHex(r), hex) then begin
+        Result := r;
+        Exit;
+      end;
+    end;
+  end;
+end;
+
+// a menu entry RobCo Patcher adds while the game runs (from the Formlist inis, which FO4RGE's own
+// builds write too): 'target file|hex>added file|hex', file names lower case
+procedure RobcoAdd(s: string);
+begin
+  robcoSL.Add(s);
+end;
+
+function MenuEntry(t: IInterface): string;
+begin
+  Result := '';
+  if not Assigned(t) then Exit;
+  t := MasterOrSelf(t);
+  if (Signature(t) = 'FLST') or ((Signature(t) = 'KYWD') and
+     SameText(GetElementEditValues(t, 'TNAM'), 'Recipe Filter')) then
+    Result := #9 + Signature(t) + '|' + GetFileName(GetFile(t)) + '|' + LocalHex(t) + '|' +
+              EditorID(t) + '|' + GetElementEditValues(WinningOverride(t), 'FULL');
+end;
+
+procedure DumpMenus(path: string);
+var
+  sl: TStringList;
+  i, j, k, p: integer;
+  f, g, r, w, ents, t: IInterface;
+  line, key, add, af: string;
+  hits: TStringList;
+begin
+  hits := TStringList.Create;
+  sl := TStringList.Create;
+  try
+    for i := 0 to FileCount - 1 do begin
+      f := FileByIndex(i);
+      g := GroupBySignature(f, 'FLST');
+      for j := 0 to ElementCount(g) - 1 do begin
+        r := ElementByIndex(g, j);
+        if not IsMaster(r) then Continue;
+        w := WinningOverride(r);
+        ents := ElementByName(w, 'FormIDs');
+        line := '';
+        for k := 0 to ElementCount(ents) - 1 do
+          line := line + MenuEntry(LinksTo(ElementByIndex(ents, k)));
+        key := LowerCase(GetFileName(f)) + '|' + LocalHex(r) + '>';
+        for k := 0 to robcoSL.Count - 1 do begin
+          if Pos(key, robcoSL[k]) <> 1 then Continue;
+          add := Copy(robcoSL[k], Length(key) + 1, 999);
+          p := Pos('|', add);
+          af := Copy(add, 1, p - 1);
+          add := Copy(add, p + 1, 999);
+          t := FindPlaced('KYWD', af, add);
+          if not Assigned(t) then t := FindPlaced('FLST', af, add);
+          line := line + MenuEntry(t);
+          if Assigned(t) then hits.Add(robcoSL[k] + ' = ' + EditorID(t) + ' "' +
+                                      GetElementEditValues(WinningOverride(t), 'FULL') + '"')
+          else hits.Add(robcoSL[k] + ' = not found (is ' + af + ' loaded?)');
+        end;
+        if line <> '' then
+          sl.Add('L|' + GetFileName(f) + '|' + LocalHex(r) + '|' + EditorID(r) + '|' +
+                 GetElementEditValues(w, 'FULL') + line);
+      end;
+    end;
+    sl.SaveToFile(path);
+    Say('RobCo Patcher menu additions: ' + IntToStr(robcoSL.Count) + ' in the inis, ' +
+        IntToStr(hits.Count) + ' matched to a menu list in the loaded plugins');
+    for k := 0 to hits.Count - 1 do Say('  robco ' + hits[k]);
+    hits.Free;
+    Say('menus: ' + IntToStr(sl.Count) + ' workshop menu lists in your load order, saved for the menu picker');
+  finally
+    sl.Free;
+  end;
+end;
+
+// where the objects go, from the menu picker: 'list' = FO4RGE's own tab inside that menu list,
+// 'category' = straight into an existing category (no tab of our own); empty = top-level menu
+procedure SetPlace(kind, fileName, hex, lbl: string);
+begin
+  placeKind := kind; placeFile := fileName; placeHex := hex; placeLabel := lbl;
+end;
+
+procedure MakeTab(edid, nm, menuName: string);
+var
+  c: IInterface;
+begin
+  if placeKind = 'category' then begin
+    c := FindPlaced('KYWD', placeFile, placeHex);
+    if not Assigned(c) then begin
+      Problem('menu category ' + placeLabel + ' (' + placeFile + ' ' + placeHex + ') not found: is ' +
+              placeFile + ' in your load order? Pick the menu again');
+      Exit;
+    end;
+    AddMasterIfMissing(plugin, GetFileName(GetFile(c)));   // a mod's category makes that mod a master
+    kw := c;
+    menuList := nil;
+    Say('menu: straight into ' + placeLabel + ' = ' + EditorID(c) + ' [' + placeFile + ' ' + placeHex + '], no tab of its own');
+    Exit;
+  end;
+  kw := Own('KYWD', edid);
+  if not Assigned(kw) then kw := NewRec('KYWD', edid);
+  if not Assigned(ElementByPath(kw, 'FULL')) then Add(kw, 'FULL', True);
+  SetElementEditValues(kw, 'FULL', nm);
+  if not Assigned(ElementByPath(kw, 'TNAM')) then Add(kw, 'TNAM', True);
+  SetElementEditValues(kw, 'TNAM', 'Recipe Filter');
+  Say('tab ' + edid + ' "' + nm + '" id ' + LocalHex(kw));
+  if placeKind = 'list' then begin
+    menuList := FindPlaced('FLST', placeFile, placeHex);
+    if Assigned(menuList) then
+      Say('menu ' + placeLabel + ' = ' + EditorID(menuList) + ' [' + placeFile + ' ' + placeHex + ']')
+    else
+      Problem('menu ' + placeLabel + ' (' + placeFile + ' ' + placeHex + ') not found: is ' +
+              placeFile + ' in your load order? Pick the menu again');
+  end else
+    FindMenu(menuName);
+end;
+
+function IsRecipeFilterArt(r: IInterface): boolean;
+var
+  kws, k: IInterface;
+  i: integer;
+begin
+  Result := False;
+  kws := ElementByPath(r, 'KWDA');
+  for i := 0 to ElementCount(kws) - 1 do begin
+    k := LinksTo(ElementByIndex(kws, i));
+    if Assigned(k) and (Signature(k) = 'KYWD') and
+       SameText(GetElementEditValues(k, 'TNAM'), 'Recipe Filter') then begin
+      Result := True;
+      Exit;
+    end;
+  end;
+end;
+
+// an Art Object showing `mesh`; tagged with the tab keyword when forTab, else wearing `swap`
+function MakeArt(edid, mesh, swap: string; forTab: boolean): IInterface;
+var
+  g, r, tmpl, kws, sw: IInterface;
+  j: integer;
+begin
+  Result := Own('ARTO', edid);
+  if not Assigned(Result) then begin
+    tmpl := nil;
+    g := GroupBySignature(GameMaster, 'ARTO');
+    for j := 0 to ElementCount(g) - 1 do begin
+      r := ElementByIndex(g, j);
+      if IsRecipeFilterArt(r) then begin
+        tmpl := r;
+        Break;
+      end;
+    end;
+    if not Assigned(tmpl) then begin
+      Problem('no vanilla workshop icon to copy for ' + edid);
+      Exit;
+    end;
+    Result := wbCopyElementToFile(tmpl, plugin, True, True);
+    SetElementEditValues(Result, 'EDID', edid);
+  end;
+  RemoveElement(Result, 'Model');
+  Add(Result, 'Model', True);
+  SetElementEditValues(Result, 'Model\MODL', mesh);
+  RemoveElement(Result, 'KWDA');
+  RemoveElement(Result, 'KSIZ');
+  if forTab then begin
+    kws := Add(Result, 'KWDA', True);
+    if ElementCount(kws) = 0 then ElementAssign(kws, HighInteger, nil, False);
+    SetEditValue(ElementByIndex(kws, 0), RefHex(kw));
+  end;
+  if swap <> '' then begin
+    sw := Own('MSWP', swap);
+    if Assigned(sw) then begin
+      Add(ElementByPath(Result, 'Model'), 'MODS', True);
+      SetElementEditValues(Result, 'Model\MODS', RefHex(sw));
+    end else
+      Problem('icon ' + edid + ': material swap ' + swap + ' not found');
+  end;
+end;
+
+// a new submenu in the chosen menu, with this project's tab inside it: a form list whose first
+// entry is the submenu's own keyword (its name and icon, as vanilla submenus), then the tabs in it.
+// RobCo Patcher adds the list to the menu (WriteIni). Projects in the same plugin naming the same
+// submenu share it: each adds its tab to the list.
+procedure MakeSubmenu(flstEdid, hdrEdid, nm, iconEdid, iconMesh: string);
+var
+  hdr, lst, ents, e, t, tabKw: IInterface;
+  keep: TStringList;
+  i: integer;
+begin
+  subList := nil;
+  if placeKind = 'category' then begin
+    Problem('New submenu "' + nm + '": it goes in a menu, but Submenu is set to an existing category. ' +
+            'Pick a menu (or clear Submenu) to make a new one');
+    Exit;
+  end;
+  if not (Assigned(kw) and Assigned(menuList)) then Exit;
+  tabKw := kw;
+  hdr := Own('KYWD', hdrEdid);
+  if not Assigned(hdr) then hdr := NewRec('KYWD', hdrEdid);
+  if not Assigned(ElementByPath(hdr, 'FULL')) then Add(hdr, 'FULL', True);
+  SetElementEditValues(hdr, 'FULL', nm);
+  if not Assigned(ElementByPath(hdr, 'TNAM')) then Add(hdr, 'TNAM', True);
+  SetElementEditValues(hdr, 'TNAM', 'Recipe Filter');
+  lst := Own('FLST', flstEdid);
+  if not Assigned(lst) then lst := NewRec('FLST', flstEdid);
+  if not Assigned(ElementByPath(lst, 'FULL')) then Add(lst, 'FULL', True);
+  SetElementEditValues(lst, 'FULL', nm);
+  // what's in it already (other projects' tabs), then: the submenu's keyword first, those, this tab
+  keep := TStringList.Create;
+  try
+    ents := ElementByPath(lst, 'FormIDs');
+    for i := 0 to ElementCount(ents) - 1 do begin
+      t := LinksTo(ElementByIndex(ents, i));
+      if Assigned(t) and (GetLoadOrderFormID(t) <> GetLoadOrderFormID(hdr)) and
+         (GetLoadOrderFormID(t) <> GetLoadOrderFormID(tabKw)) then keep.Add(RefHex(t));
+    end;
+    keep.Add(RefHex(tabKw));
+    RemoveElement(lst, 'FormIDs');
+    ents := Add(lst, 'FormIDs', True);
+    if ElementCount(ents) = 0 then ElementAssign(ents, HighInteger, nil, False);
+    SetEditValue(ElementByIndex(ents, 0), RefHex(hdr));
+    for i := 0 to keep.Count - 1 do begin
+      e := ElementAssign(ents, HighInteger, nil, False);
+      SetEditValue(e, keep[i]);
+    end;
+    Say('new submenu ' + flstEdid + ' "' + nm + '" id ' + LocalHex(lst) + ' in ' + EditorID(menuList) +
+        ', holding ' + IntToStr(keep.Count) + ' tab(s): this one is ' + EditorID(tabKw));
+  finally
+    keep.Free;
+  end;
+  if iconMesh <> '' then begin                  // its icon: as a tab's, on the submenu's keyword
+    kw := hdr;
+    if Assigned(MakeArt(iconEdid, iconMesh, '', True)) then Say('submenu icon ' + iconEdid + ' -> ' + iconMesh);
+    kw := tabKw;
+  end;
+  subList := lst;
+  // so this build's saved menu list shows it in the menu at once (RobCo Patcher adds it in game)
+  robcoSL.Add(LowerCase(GetFileName(GetFile(menuList))) + '|' + LocalHex(menuList) + '>' +
+              LowerCase(GetFileName(plugin)) + '|' + LocalHex(lst));
+end;
+
+procedure MakeTabIcon(edid, mesh: string);
+begin
+  if placeKind = 'category' then Exit;          // an existing category keeps its own icon
+  if Assigned(MakeArt(edid, mesh, '', True)) then Say('tab icon ' + edid + ' -> ' + mesh);
+end;
+
+// ---------------------------------------------------------------- recipes
+procedure CompAdd(edid: string; n: integer);
+begin
+  compNames.Add(edid);
+  compCounts.Add(IntToStr(n));
+end;
+
+function FindTemplate: IInterface;
+var
+  g, r: IInterface;
+  j: integer;
+begin
+  Result := nil;
+  g := GroupBySignature(GameMaster, 'COBJ');
+  for j := 0 to ElementCount(g) - 1 do begin
+    r := ElementByIndex(g, j);
+    if (Pos('workshop_co_', LowerCase(EditorID(r))) = 1) and Assigned(ElementByPath(r, 'FNAM')) then begin
+      Result := r;
+      Exit;
+    end;
+  end;
+end;
+
+procedure PerkAdd(edid: string);
+begin
+  perkList.Add(edid);
+end;
+
+procedure MakeRecipe(edid, sig, statEdid, iconEdid, iconMesh, swap, desc: string);
+var
+  rec, stat, comps, c, cmp, cats, art, conds, pk: IInterface;
+  i, made: integer;
+begin
+  stat := OwnAny(sig, statEdid);
+  if not Assigned(stat) then begin
+    Problem(edid + ': ' + sig + ' ' + statEdid + ' not found');
+    Exit;
+  end;
+  rec := Own('COBJ', edid);
+  if not Assigned(rec) then begin
+    rec := wbCopyElementToFile(FindTemplate, plugin, True, True);
+    SetElementEditValues(rec, 'EDID', edid);
+  end;
+  SetElementEditValues(rec, 'CNAM', RefHex(stat));
+  RemoveElement(rec, 'Conditions');
+  // perks the player needs to build it: one HasPerk == 1 condition each (all are needed)
+  if perkList.Count > 0 then begin
+    conds := Add(rec, 'Conditions', True);
+    made := 0;
+    for i := 0 to perkList.Count - 1 do begin
+      pk := FindRec('PERK', perkList[i]);
+      if not Assigned(pk) then begin
+        Problem(edid + ': perk ' + perkList[i] + ' not found (use its EditorID, e.g. LocalLeader01)');
+        Continue;
+      end;
+      AddMasterIfMissing(plugin, GetFileName(GetFile(pk)));
+      if (made = 0) and (ElementCount(conds) > 0) then c := ElementByIndex(conds, 0)
+      else c := ElementAssign(conds, HighInteger, nil, False);
+      made := made + 1;
+      SetElementNativeValues(c, 'CTDA\Type', 0);                 // Equal to
+      SetElementEditValues(c, 'CTDA\Function', 'HasPerk');
+      SetElementEditValues(c, 'CTDA\Parameter #1', RefHex(pk));
+      SetElementNativeValues(c, 'CTDA\Comparison Value', 1);
+      SetElementEditValues(c, 'CTDA\Run On', 'Subject');
+      Say(edid + ' needs perk ' + EditorID(pk) + ' (' + GetElementEditValues(pk, 'FULL') + ')');
+    end;
+    if made = 0 then RemoveElement(rec, 'Conditions');
+    perkList.Clear;
+  end;
+  // the text shown at the top of the workshop menu: the copied vanilla recipe's text otherwise
+  RemoveElement(rec, 'DESC');
+  if desc <> '' then begin
+    Add(rec, 'DESC', True);
+    SetElementEditValues(rec, 'DESC', desc);
+  end;
+  RemoveElement(rec, 'FVPA');
+  comps := Add(rec, 'FVPA', True);
+  for i := 0 to compNames.Count - 1 do begin
+    if (i = 0) and (ElementCount(comps) > 0) then c := ElementByIndex(comps, 0)
+    else c := ElementAssign(comps, HighInteger, nil, False);
+    cmp := FindRec('CMPO', compNames[i]);
+    if not Assigned(cmp) then begin
+      Problem(edid + ': component ' + compNames[i] + ' not found');
+      Continue;
+    end;
+    SetElementEditValues(c, 'Component', RefHex(cmp));
+    SetElementEditValues(c, 'Count', compCounts[i]);
+  end;
+  RemoveElement(rec, 'FNAM');
+  cats := Add(rec, 'FNAM', True);
+  if ElementCount(cats) = 0 then ElementAssign(cats, HighInteger, nil, False);
+  SetEditValue(ElementByIndex(cats, 0), RefHex(kw));
+  if iconEdid <> '' then begin
+    art := MakeArt(iconEdid, iconMesh, swap, False);
+    if Assigned(art) then begin
+      if not Assigned(ElementByPath(rec, 'ANAM')) then Add(rec, 'ANAM', True);
+      SetElementEditValues(rec, 'ANAM', RefHex(art));
+    end;
+  end;
+  Say('recipe ' + edid + ' -> ' + statEdid + ', ' + IntToStr(ElementCount(ElementByPath(rec, 'FVPA'))) +
+      ' components, icon "' + GetElementEditValues(rec, 'ANAM') + '"');
+end;
+
+// ---------------------------------------------------------------- finish
+procedure WriteIni(dir, fileName: string);
+var
+  sl: TStringList;
+begin
+  if not (Assigned(menuList) and Assigned(kw)) then Exit;
+  sl := TStringList.Create;
+  try
+    if Assigned(subList) then                   // a new submenu: the list goes in the menu, the tab is in it
+      sl.Add('filterByFormLists=' + GetFileName(GetFile(menuList)) + '|' + LocalHex(menuList) +
+             ':formsToAdd=' + GetFileName(plugin) + '|' + LocalHex(subList))
+    else
+    sl.Add('filterByFormLists=' + GetFileName(GetFile(menuList)) + '|' + LocalHex(menuList) +
+           ':formsToAdd=' + GetFileName(plugin) + '|' + LocalHex(kw));
+    ForceDirectories(dir);
+    sl.SaveToFile(dir + fileName);
+    Say('ini ' + sl[0]);
+  finally
+    sl.Free;
+  end;
+end;
+
+procedure CheckESL;
+var
+  g, r: IInterface;
+  i, j: integer;
+begin
+  if not GetIsESL(plugin) then Exit;
+  for i := 0 to ElementCount(plugin) - 1 do begin
+    g := ElementByIndex(plugin, i);
+    if Signature(g) = 'TES4' then Continue;
+    for j := 0 to ElementCount(g) - 1 do begin
+      r := ElementByIndex(g, j);
+      if (FormID(r) and $00FFFFFF) > $FFF then
+        Problem(EditorID(r) + ' has FormID ' + IntToHex(FormID(r), 8) +
+                ', too high for an ESL: compact FormIDs for ESL in FO4Edit, then run again');
+    end;
+  end;
+end;
+
+procedure ForgeEnd;
+begin
+  if Assigned(plugin) then CheckESL;
+  if problems = 0 then logSL.Add('FORGE-PASS') else logSL.Add('FORGE-FAIL ' + IntToStr(problems));
+  logSL.SaveToFile(resultPath);
+end;

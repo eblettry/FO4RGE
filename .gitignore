@@ -1,0 +1,15 @@
+# your own work and settings
+projects/
+tools.toml
+look.json
+menus_cache.txt*
+_menuscan/
+release/
+# built files
+FO4RGE.exe
+__pycache__/
+*.pyc
+# development probes (point at local files)
+probe.bat
+probe_pynifly.py
+probe_report.txt

@@ -1,0 +1,316 @@
+# FO4RGE Guide
+
+**FO4RGE** (Fallout 4 Rapid Generation Engine) turns a 3D model into a workshop object you can build in Fallout 4. You give it a model; it makes the mesh, textures, materials and plugin, and packs them into a release zip ready to install or upload.
+
+It does this by driving programs you already use for modding: Blender (with PyNifly) for the mesh, texconv for the textures and FO4Edit for the plugin.
+
+## Contents
+
+1. [What you need](#1-what-you-need)
+2. [Installing FO4RGE](#2-installing-fo4rge)
+3. [Your first object](#3-your-first-object)
+4. [The FO4RGE window](#4-the-fo4rge-window)
+5. [Building](#5-building)
+6. [Where objects go in the workshop menu](#6-where-objects-go-in-the-workshop-menu)
+7. [Object types](#7-object-types)
+8. [Doors](#8-doors)
+9. [Several objects in one plugin](#9-several-objects-in-one-plugin)
+10. [Releasing your mod](#10-releasing-your-mod)
+11. [Settings reference](#11-settings-reference)
+12. [Troubleshooting](#12-troubleshooting)
+
+---
+
+## 1. What you need
+
+| Program | What FO4RGE uses it for | Where to get it |
+|---|---|---|
+| **Blender** 4.x or 5.x | reads your model and writes the .nif | blender.org |
+| **PyNifly** add-on for Blender | the .nif export | Nexus Mods (PyNifly by BadDog) |
+| **texconv.exe** | converts textures to DDS | Microsoft's DirectXTex releases on GitHub |
+| **FO4Edit** 4.1.5 or newer | writes the plugin (.esp/.esl) | Nexus Mods (xEdit) |
+| **Fallout 4** | its Data folder and vanilla records | |
+
+Players of your mod need **F4SE** and **RobCo Patcher** when your objects get a menu tab of their own (see [section 6](#6-where-objects-go-in-the-workshop-menu)). Objects you place straight into a vanilla category need neither.
+
+## 2. Installing FO4RGE
+
+1. Unzip the `FO4RGE` folder anywhere, for example `D:\Tools\FO4RGE`. Keep everything in it together: FO4RGE.exe needs the `stages` and `forgelib` folders next to it.
+2. Start **FO4RGE.exe**. You don't need Python.
+   Windows may show *Windows protected your PC*, because FO4RGE.exe isn't signed by a paid certificate. Click **More info**, then **Run anyway**. Windows only asks the first time.
+3. Open the **Settings** tab. Press **Find automatically**, fix any path it couldn't find, then press **Save** and **Check**.
+
+The paths are saved in `tools.toml` next to FO4RGE:
+
+| Setting | Example |
+|---|---|
+| blender | `C:\Program Files\Blender Foundation\Blender 5.3\blender.exe` |
+| texconv | `D:\Tools\texconv.exe` |
+| xedit | `D:\Tools\FO4Edit\FO4Edit.exe` |
+| data_dir | your game's `Fallout 4\Data` folder |
+
+**Updating FO4RGE:** unzip the new version over your install. Your projects, tool paths and look settings aren't in the download, so they stay.
+
+## 3. Your first object
+
+1. Press **New project…**.
+2. **Your Blender model:** pick a `.blend`, or a `.glb`, `.gltf`, `.fbx`, `.obj`, `.dae`, `.ply`, `.stl`, `.usd` or `.abc`. Other formats are converted to a `.blend` for you. FO4RGE lists the meshes it found.
+3. In the list, mark each mesh as **Mesh** (goes in the model), **Collision** (what the player bumps into) or **Skip**. With no collision mesh, FO4RGE makes one from the model.
+4. **Names:**
+   - **Mod name:** shown on the release, e.g. `Commonwealth Benches`.
+   - **Short name:** no spaces; used for folders, file names and EditorIDs. Each project needs its own.
+   - **Object name in game:** what the workshop menu shows.
+   - **Workshop menu** and **Type**: where it goes and what it is. Both can be changed later.
+   - **Width in game:** type the width you want in metres and FO4RGE works out the scale.
+5. Leave **Use the textures inside the .blend** ticked if your model already has textures. FO4RGE also finds loose texture files next to the model, such as `Chair_BaseColor.png` and `Chair_Normal.png`.
+6. Press **Create project**, then go to the **Build** tab and press **Build all**.
+7. When FO4Edit opens: press **OK** in Module Selection. When it says *You can close this application now*, close it. (Newer FO4Edit builds do both by themselves.)
+8. The finished zip is in the project's **release** folder (**Open release folder** on the Build tab). Install it with your mod manager and look for your object in the workshop.
+
+## 4. The FO4RGE window
+
+- **Project tab:** every setting of the open project, grouped in sections (Mod, Model, Textures, Materials, Skins, Plugin, Objects). Each setting's help is shown in small text under it. **Next steps** at the top shows what's still missing. Press **Save** after changes; the title shows *unsaved changes* until you do.
+- **Build tab:** runs the build. See [section 5](#5-building).
+- **Settings tab:** program paths (see [section 2](#2-installing-fo4rge)) and **Look**: theme and window opacity.
+
+Projects live in the `projects` folder: one `.toml` file per project, a folder with its model and textures, and `projects\build\<project>` with everything a build makes.
+
+## 5. Building
+
+A build has five steps. **Build all** runs them in order; each also has its own **Run** button.
+
+| Step | What it does |
+|---|---|
+| **Model** | opens your .blend in Blender (in the background, never saving it) and writes the .nif: meshes, collision, animations and snap points |
+| **Textures** | converts the textures to DDS with texconv (colour, normal and specular maps) |
+| **Materials** | writes a .bgsm material for each part, and one per skin |
+| **Plugin** | runs FO4Edit to make or update the plugin: the object, its recipe, its menu tab and icon |
+| **Package** | checks that every file the mod needs is there and writes the release zip and a mod page text |
+
+Each step checks its own result and prints **PASS** or the reason it failed. The log colours problems red and notes yellow. A failed step stops the build.
+
+- **Redo all textures:** converts every texture again, even ones that are up to date.
+- The model step re-imports the .nif it wrote and checks it: size, animations, collisions, furniture markers.
+- If you set an **Original model file** (Model section), the .blend is made from it again whenever it changes. Edits you made to that .blend are then replaced.
+- The plugin step needs FO4Edit's two clicks (step 7 in [section 3](#3-your-first-object)). A first run with a large load order can take several minutes.
+
+## 6. Where objects go in the workshop menu
+
+### How the game's menu works
+
+The workshop menu is a tree:
+
+- **Menus and submenus** (form lists in FO4Edit) hold other entries: more submenus, or categories. Build menus such as *Furniture* or *Structures* are menus. They can nest as deep as you like.
+- **Categories** (keywords) are the last level. They hold the objects. *Furniture > Chairs* is a category. A category can't hold a submenu.
+
+### Choosing a place
+
+In the Plugin section, **Workshop menu** has a **Pick…** button. The picker lists the vanilla and DLC menus, and your mods' menus once you've scanned your load order. **Clear** goes back to the top level of Decorations.
+
+| You pick | Your object ends up | Players need |
+|---|---|---|
+| nothing | in a tab of its own at the top level of Decorations | F4SE + RobCo Patcher |
+| a menu or submenu, e.g. **Furniture** | in a tab of its own inside it: *Furniture > your tab > object* | F4SE + RobCo Patcher |
+| a category, e.g. **Furniture > Chairs** | straight in it, with the vanilla chairs; no tab | nothing |
+
+Entries with children in the picker are menus. The others are categories.
+
+**Scan my load order** (in the picker) runs FO4Edit to read every menu in your load order, including your other mods' tabs. The picker scans by itself only the first time. After that it opens with the saved list and tells you if your load order has changed; press Scan yourself when a mod's menus are missing. Each build also updates the saved list with what it sees.
+
+### Your tab
+
+- **Tab name:** the name of the tab your objects show in. Empty = the New submenu's name if you set one, otherwise the mod name.
+- **Tab icon mesh:** the model shown for the tab in the menu. FO4RGE uses your object's mesh by default.
+
+### New submenus
+
+**New submenu** makes a new submenu inside the Workshop menu you picked:
+
+| New submenu | Tab name | Result (Workshop menu = Furniture) |
+|---|---|---|
+| `Chairz` | *(empty)* | Furniture > **Chairz** > objects |
+| `Chairz` | `Folding` | Furniture > **Chairz** > **Folding** > objects |
+| *(empty)* | `Chairz` | Furniture > **Chairz** > objects |
+| *(empty)* | *(empty)* | Furniture > *mod name* > objects |
+
+Use a New submenu with a Tab name when you want several tabs grouped together, for example *Furniture > My Mod > Chairs / Tables / Beds*. Other projects can add their tabs to it: give the same New submenu name in a project in the same plugin, or pick the submenu in Workshop menu after a build.
+
+A New submenu can't go in a category. FO4RGE warns you if you try.
+
+## 7. Object types
+
+Set **Type** for each row in the Objects section.
+
+| Type | What it is | Its own settings |
+|---|---|---|
+| **static** | scenery: walls, props, decoration | none |
+| **container** | stores items | Copy from |
+| **furniture** | settlers and the player can sit on it | Seats, Facing, Copy from |
+| **bed** | settlers and the player can sleep in it | Seats (sleepers side by side), Facing (pillow end), Copy from |
+| **light** | a lamp that lights its surroundings | Powered, Mount, Light colour, Range, Brightness |
+| **switch** | a wall power switch | Moving part, Switch angle |
+| **door** | opens and closes | see [section 8](#8-doors) |
+
+Every object also has a **Name in game**, a **Menu text** (shown when it's selected in the workshop), **Needs perks** (e.g. `LocalLeader01`), **Gives** (e.g. `Defense 2, Water 3`; also Food, Power, Happiness, Beds) and the plugin's **Recipe cost** (e.g. `c_Steel 10`).
+
+### Furniture and beds
+
+FO4RGE puts the seats or sleeping spots for you, spread evenly along the model. To place them yourself, add empties named **Seat** (chairs) or **Bed** (beds) in Blender. **Facing** is the side people sit facing out of, or the pillow end of a bed; `-Y` is the side you see in Blender's Front view.
+
+### Lights
+
+- **Powered:** on = it lights up near a powered conduit or pylon, like vanilla workshop lights. Off = always on, like a lantern.
+- **Mount:** floor, wall or ceiling. Ceiling lights hang from their top.
+- **Light colour:** `warm`, `white`, `cool`, `yellow`, `red`, `green`, `blue`, `#ffcc88` or `R, G, B`.
+- In the Meshes table, tick **Glow** for the parts that should glow (bulb, tube, lampshade).
+
+### Switches
+
+Wire a switch between a generator and what it powers. The part that flips is found by name (Switch, Toggle, Lever, Handle, Button, Knob or Rocker), or set **Moving part**. **Switch angle** is how far it turns; empty = 30°.
+
+### Containers, furniture, lights, switches and doors: Copy from
+
+These copy their sounds and settings from a vanilla record. Empty = a buildable vanilla one FO4RGE picks; the log names it. Type an EditorID, such as `WorkshopFootlocker01`, to choose your own.
+
+### Skins
+
+The Skins section makes colour variants that share one mesh. Each skin other than the default becomes a Material Swap in the plugin, and each needs its own row in Objects with its **Skin suffix**.
+
+## 8. Doors
+
+Set **Type** to `door` and choose how it opens in **Opens by**.
+
+| Opens by | Movement |
+|---|---|
+| **swing** | on hinges |
+| **slide** | sideways, like a sliding door |
+| **lift** | straight up in one piece |
+| **garage** | a sectional garage door: panels roll up, round a curved track and slide back under the ceiling, like the vanilla garage door |
+| **animated** | the model's own animation from the .blend |
+
+### What FO4RGE does for you
+
+- **Size:** doors come out at vanilla height whatever Scale says: 2.4 m, or 3.43 m for garage doors (the opening, without the track). Set **Door height** in metres to change it, or `0` to use Scale.
+- **Snapping:** single and double doors get the vanilla door's snap point, so they snap into vanilla doorways (1.37 m wide). The log warns you if a door is too wide to fit one. Garage doors place freely.
+- **Frame:** parts named Frame, Jamb or Wall stay put, as does a part that goes round all the others. Everything else moves. Name the moving parts in **Moving part** to choose yourself.
+- **Double doors:** a door whose two leaves are one mesh is split down the middle when nothing crosses it. **Leaves**: `1` keeps it one door, `2` cuts it in two anyway. With separate parts, list each leaf's parts in Moving part with `;` between leaves: `DoorL, HandleL; DoorR, HandleR`.
+- **Sideways models:** a door modelled facing the wrong way is turned to face the front.
+- **Collision** moves with the door, so you can walk through it when it's open.
+- **Sounds** come from a vanilla door (the garage door's for garage doors).
+
+### Settings
+
+- **Hinge side:** `left` or `right`, seen from Blender's Front view. For slide, the side it slides to. Double doors use each leaf's outer side.
+- **Open angle:** how far a swinging door opens; empty = 90°. Negative = opens towards you.
+- **Panels** (garage): how many panels the door is cut into by height. Empty = about 0.7 m each. Match it to your model's seams if it has them, or list the panels bottom to top in Moving part: `Panel1; Panel2; Panel3`.
+- **Animation frames** (animated): the frames of Open and Close, e.g. `0-60, 150-210`. Empty = the first movement in the .blend is Open and the second is Close; with only one, Close is Open played backwards.
+
+## 9. Several objects in one plugin
+
+**Add to existing plugin** (Plugin section) puts this project's objects into a plugin you already have instead of one of its own. Press **Pick…** to choose:
+
+- **Your FO4RGE projects:** a plugin another project builds. FO4RGE adds to that project's own copy, so its next build keeps your objects. The picker shows its release name, e.g. `DoorsMerged.esp (built as WoodDoor.esp)`.
+- **In your Data folder:** any other plugin. It's updated and saved back where it is.
+
+How it works:
+
+1. Before each build, the plugin is backed up to `build\<project>\_work\backups` (the last 10 are kept).
+2. FO4Edit adds this project's records. It finds them by EditorID, so rebuilding updates them without duplicates. Other records are left alone.
+3. The plugin keeps its name and ESL flag. Plugin file, Plugin to update and ESL-flagged aren't used.
+4. It's only saved if the build succeeds.
+5. The project gets its own menu ini, e.g. `WoodDoor_Garagedoor.ini`.
+
+Give each project in a shared plugin its own short name, because EditorIDs start with it.
+
+## 10. Releasing your mod
+
+The Package step writes the zip and `<name> - mod page.txt` (description, plugin, requirements and file list) into the project's `release` folder.
+
+- **Version** (Mod section) is added to the zip's name.
+- **Requirements** go on the mod page text. Add F4SE and RobCo Patcher when your objects have a tab of their own.
+- **Plugin name in release:** the plugin's name in the zip, e.g. `DoorsMerged`. The menu inis in the zip are changed to match, and the zip is named after it. **Don't rename a plugin by hand**: the menu inis name it, and its tabs disappear.
+- **Remove earlier releases** (on by default): deletes earlier zips this project made under another name, so only the current one is left. Older versions under the same name stay, and zips you put in the folder yourself are never removed.
+
+### Merged plugins
+
+When a project is added to a plugin another of your projects builds, its release is the **whole plugin**: the plugin plus the files of every project in it. Packaging any of those projects gives the same complete zip. Build each project at least once before packaging; FO4RGE stops and tells you if one is missing.
+
+## 11. Settings reference
+
+### Mod
+
+| Setting | Meaning |
+|---|---|
+| Mod name | the release's name |
+| Version | added to the zip's name |
+| Description | first lines of the mod page text |
+| Requirements | one per line, listed on the mod page text |
+| Plugin name in release | the plugin's file name in the zip; empty = as built |
+| Remove earlier releases | delete this project's earlier zips under another name |
+
+### Model
+
+| Setting | Meaning |
+|---|---|
+| Blender file | the .blend the .nif is made from |
+| Original model file | the .glb/.fbx/... the .blend was made from; when it changes, the .blend is made again |
+| Mesh path | under `Data\Meshes`, e.g. `MyMod\thing.nif` |
+| Root node name | the nif's root node |
+| BSX flags | default `HAVOC \| ARTICULATED`, like vanilla statics |
+| Scale | size multiplier; 70 if your model is in metres (70 game units = 1 m) |
+| Height offset | game units added to every vertex |
+| Collision | `auto` = made from the meshes; or a collision mesh's name; empty = none |
+| Simplify auto collision | 1 = full detail, 0.3 = keep 30% of the faces |
+| Meshes | one row per Blender mesh: object, material slot, part name, material, texture base, shadows, glow, in auto collision |
+
+### Textures
+
+| Setting | Meaning |
+|---|---|
+| PNG folder | your PNGs, named `<base>_d.png`, `_n.png`, `_s.png` |
+| Which PNGs | file pattern, e.g. `rib_*` |
+| Folder in Data\Textures | where the DDS files go |
+| Take them from the .blend | Blender writes the PNGs from each material's images first |
+| Where to look for images | folders searched for images the .blend can't find |
+| Largest size | pixels, default 2048 |
+| Colour adjust | brightness, saturation and hue per texture; your PNGs aren't changed |
+
+### Materials and Skins
+
+| Setting | Meaning |
+|---|---|
+| Template folder | a folder under `Data\Materials` whose .bgsm settings are copied; empty = defaults |
+| Cast / receive shadows | for every material |
+| Material sets | one row per material: alpha blend, alpha, two-sided |
+| Skins | suffix, Material Swap EditorID, which sets it changes, own normal/spec maps |
+
+### Plugin
+
+| Setting | Meaning |
+|---|---|
+| Plugin file | the plugin's file name |
+| Add to existing plugin | see [section 9](#9-several-objects-in-one-plugin) |
+| Plugin to update | your copy of the plugin |
+| ESL-flagged | takes no load order slot |
+| Workshop menu | see [section 6](#6-where-objects-go-in-the-workshop-menu) |
+| New submenu | a new submenu in the Workshop menu |
+| Tab name / keyword / icon / icon mesh | your tab |
+| Recipe cost | component EditorID and count |
+
+## 12. Troubleshooting
+
+**The object is the wrong size.** The log prints its size in game. Set **Scale** (or **Width in game** in New project). For doors, use **Door height**.
+
+**Textures are flat grey or missing.** Look at the Textures part of the log: it names each image it used and each one it couldn't find. Add the folder with your images to **Where to look for images**.
+
+**The tab doesn't show in game.** Check that F4SE and RobCo Patcher are installed, and that the plugin hasn't been renamed by hand. Use **Plugin name in release** instead.
+
+**A mod's menus are missing from the picker.** Press **Scan my load order** in the picker.
+
+**FO4Edit seems stuck.** It's waiting for you: press OK in Module Selection, and close it when it says you can.
+
+**The plugin step says the plugin is unchanged.** Usually it was already up to date. If you changed something, check that FO4Edit said *Done saving* when it closed.
+
+**Package says a file is missing.** The step before it failed, or a project in a merged plugin hasn't been built yet. Build it, then package again.
+
+**A door won't snap into a doorway.** Check the log for a warning that it's too wide, and that the door isn't a garage door (those place freely).

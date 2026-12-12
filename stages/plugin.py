@@ -1,0 +1,682 @@
+"""
+forge stage "plugin": build the .esp with FO4Edit, unattended.
+    forge plugin projects\\rib.toml
+
+Generates a FO4Edit script from the project file (material swaps, statics, workshop tab + icon,
+recipes, item icons, RobCo Patcher ini), runs FO4Edit in script mode (-autoload -autoexit), and
+reads the script's result file. Records are matched by EditorID, so your existing plugin is
+updated in place and FormIDs stay stable (boats already placed in saves keep working).
+
+FO4Edit only works on plugins in the game's Data folder, so this stage:
+  1. moves any Data\\<plugin> you have aside (renamed, not copied, so mod-manager links survive),
+  2. puts the project's copy there, runs FO4Edit,
+  3. copies the result to build\\Data and back to the project's copy,
+  4. puts your original Data\\<plugin> back, whatever happened.
+"""
+import hashlib, json, os, re, shutil, subprocess, sys, time
+
+
+def q(s):
+    return "'" + str(s).replace("'", "''") + "'"
+
+
+SIGS = {"static": "STAT", "container": "CONT", "furniture": "FURN", "bed": "FURN", "light": "LIGH", "switch": "ACTI", "door": "DOOR"}
+LIGHT_COLOURS = {"warm": (255, 210, 160), "white": (255, 250, 240), "cool": (205, 225, 255),
+                 "yellow": (255, 230, 120), "red": (255, 60, 40), "green": (90, 255, 110), "blue": (90, 140, 255)}
+
+
+def light_colour(name, v):
+    """'warm', '#ffcc88' or '255, 200, 150' -> (r, g, b); empty -> (-1, -1, -1) = keep vanilla"""
+    v = str(v or "").strip().lower()
+    if not v:
+        return (-1, -1, -1)
+    if v in LIGHT_COLOURS:
+        return LIGHT_COLOURS[v]
+    h = v.lstrip("#")
+    if len(h) == 6 and all(c in "0123456789abcdef" for c in h):
+        return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+    parts = [x for x in v.replace(";", ",").replace(" ", ",").split(",") if x]
+    if len(parts) == 3 and all(x.isdigit() and int(x) <= 255 for x in parts):
+        return tuple(int(x) for x in parts)
+    raise SystemExit(f"[plugin] !! {name}: light colour '{v}': use warm, white, cool, yellow, red, green, "
+                     "blue, a hex colour like #ffcc88, or R, G, B")
+
+
+def num(name, field, v, default=-1.0):
+    if v in (None, ""):
+        return default
+    try:
+        return float(str(v).replace(",", "."))
+    except ValueError:
+        raise SystemExit(f"[plugin] !! {name}: {field} '{v}' isn't a number")       # object type -> record signature
+
+# what an object can add to the settlement -> the actor value EditorIDs to look for (first found wins)
+BONUSES = {"defense": "Safety", "safety": "Safety", "water": "Water", "food": "Food",
+           "power": "PowerGenerated", "happiness": "Happiness", "beds": "Beds|Bed", "bed": "Beds|Bed"}
+
+
+def split_list(v):
+    """'A, B' or ['A', 'B'] -> ['A', 'B']"""
+    if isinstance(v, (list, tuple)):
+        return [str(x).strip() for x in v if str(x).strip()]
+    return [x.strip() for x in str(v or "").replace(";", ",").split(",") if x.strip()]
+
+
+def parse_gives(name, v):
+    """'Defense 2, Water 3' -> [('Safety', 2.0), ('Water', 3.0)]"""
+    out = []
+    for item in split_list(v):
+        parts = item.replace("=", " ").replace(":", " ").split()
+        if len(parts) != 2 or parts[0].lower() not in BONUSES:
+            raise SystemExit(f"[plugin] !! {name}: can't read '{item}' in Gives; write it like "
+                             f"'Defense 2, Water 3' (one of: {', '.join(sorted(set(BONUSES) - {'safety', 'bed'}))})")
+        try:
+            out.append((BONUSES[parts[0].lower()], float(parts[1].replace(",", "."))))
+        except ValueError:
+            raise SystemExit(f"[plugin] !! {name}: '{parts[1]}' in Gives isn't a number")
+    return out
+
+
+def merge_target(cfg, pdir):
+    """[plugin] merge_into = an existing .esp/.esl (in Data, a mod manager's folder, another FO4RGE
+    project...): this project's objects are added to it, and it's saved back there. Returns
+    (the [plugin] table as the build uses it, the plugin's full path or None)."""
+    pc = cfg["plugin"]
+    m = str(pc.get("merge_into", "") or "").strip()
+    if not m:
+        return pc, None
+    t = m if os.path.isabs(m) else os.path.join(pdir, m)
+    # a plugin another FO4RGE project builds: add to that project's own copy (its Plugin to update),
+    # which its builds start from, or its next build would drop these objects again
+    import glob, tomllib
+    me = os.path.basename(os.path.normpath(cfg.get("_build", "")))
+    for tf in glob.glob(os.path.join(pdir, "*.toml")):
+        if os.path.splitext(os.path.basename(tf))[0] == me:
+            continue
+        try:
+            with open(tf, "rb") as f:
+                opc = tomllib.load(f).get("plugin", {})
+        except Exception:
+            continue
+        if str(opc.get("file", "")).lower() == os.path.basename(t).lower() and opc.get("start_from") \
+                and not opc.get("merge_into"):
+            own = os.path.join(pdir, opc["start_from"])
+            if os.path.isfile(own) and os.path.normcase(os.path.abspath(own)) != os.path.normcase(os.path.abspath(t)):
+                if not getattr(merge_target, "said", False):
+                    print(f"[plugin] {os.path.basename(t)} is built by your project {os.path.basename(tf)}: "
+                          f"adding to its copy {own}, so its next build keeps these objects")
+                    merge_target.said = True
+                t = own
+            break
+    # its name is the plugin's; its ESL flag stays as it is (False = don't set it)
+    return dict(pc, file=os.path.basename(t), esl=False, start_from=""), t
+
+
+def effective_place(pc):
+    """where the objects go, as the build uses it (the place picked in Submenu)"""
+    return dict(pc.get("place") or {})
+
+
+def submenu_problem(pc):
+    """New submenu with a category picked in Submenu: a category holds objects, not submenus"""
+    nm = " ".join(str(pc.get("submenu", "") or "").split())
+    place = pc.get("place") or {}
+    if nm and place.get("kind") == "category":
+        return (f"New submenu \"{nm}\": {place.get('label') or 'the place picked in Submenu'} is a category "
+                "(it holds objects, not submenus), so the submenu can't go in it. Pick a menu in Submenu "
+                "(e.g. Furniture), or clear New submenu")
+    return None
+
+
+def submenu_ids(pc):
+    """[plugin] submenu = a new submenu's name: the EditorIDs of its form list, keyword and icon, from
+    its name (so projects in one plugin that name the same submenu share it), or None"""
+    nm = " ".join(str(pc.get("submenu", "") or "").split())
+    if not nm or effective_place(pc).get("kind") == "category":
+        return None
+    if not str((pc.get("tab") or {}).get("name", "") or "").strip():
+        return None             # no Tab name: the New submenu's name is the tab (one level, no list)
+    tag = re.sub(r"[^A-Za-z0-9]", "", nm.title()) or "Submenu"
+    return {"name": nm, "tag": tag, "list": f"FORGE_Menu_{tag}", "keyword": f"FORGE_MenuFilter_{tag}",
+            "icon": f"FORGE_MenuArt_{tag}"}
+
+
+def ini_name(cfg):
+    """the RobCo Patcher ini of this project: <plugin>.ini, or, when it's added to an existing plugin
+    other projects may share, <plugin>_<project>.ini so they don't overwrite each other's"""
+    pc = cfg["plugin"]
+    stem = os.path.splitext(pc["file"])[0]
+    sub = submenu_ids(pc)
+    if sub:     # shared by the projects in this plugin that put their tab in this submenu
+        return f"{stem}_{sub['tag']}.ini"
+    if cfg.get("_merge_into") or pc.get("merge_into"):
+        proj = os.path.basename(os.path.normpath(cfg.get("_build", ""))) or "forge"
+        return f"{stem}_{proj}.ini"
+    return stem + ".ini"
+
+
+def generate(cfg, pdir, result_path, ini_dir):
+    pc = cfg["plugin"]
+    for ob in pc.get("objects", []):
+        if ob.get("type", "static") not in SIGS:
+            raise SystemExit(f"[plugin] !! {ob.get('name')}: type '{ob.get('type')}' isn't supported yet "
+                             f"(use one of: {', '.join(SIGS)})")
+    mc = cfg.get("materials", {})
+    L = []
+    L.append(f"  ForgeBegin({q(pc['file'])}, {'True' if pc.get('esl', True) else 'False'}, {q(result_path)});")
+    L.append("  if Assigned(plugin) then begin")
+    # material swaps, derived from the materials stage: <dir>\<set>.bgsm -> <dir>\<set><suffix>.bgsm
+    sets = {s["name"]: s.get("dir", "") for s in mc.get("set", [])}
+    for sk in mc.get("skins", []):
+        if not sk.get("suffix") or not sk.get("swap"):
+            continue
+        L.append(f"    SwapBegin({q(sk['swap'])});")
+        for nm in sk.get("sets", list(sets)):
+            d = sets.get(nm, "")
+            pre = (d + "\\") if d else ""
+            L.append(f"    SwapPair({q(pre + nm + '.bgsm')}, {q(pre + nm + sk['suffix'] + '.bgsm')});")
+        L.append("    SwapEnd;")
+    swap_of = {sk.get("suffix", ""): sk.get("swap", "") for sk in mc.get("skins", [])}
+    # bounds from the nif stage
+    bounds = {}
+    bp = os.path.join(cfg["_build"], "_work", "bounds.json")
+    if os.path.isfile(bp):
+        with open(bp) as f:
+            bounds = json.load(f)
+    seats = {}                                           # furniture: written by the Model stage
+    mp = os.path.join(cfg["_build"], "_work", "markers.json")
+    if os.path.isfile(mp):
+        with open(mp) as f:
+            seats = json.load(f)
+    for ob in pc["objects"]:
+        swap = swap_of.get(ob.get("skin", ""), "") if ob.get("skin") else ""
+        b = bounds.get(ob["model"].replace("/", "\\").lower())
+        bargs = ", ".join(str(int(v)) for v in b) if b else "0, 0, 0, 0, 0, 0"
+        kind = ob.get("type", "static")
+        if kind in ("furniture", "bed"):
+            mk = ob["model"].replace("/", "\\").lower()
+            for x, y, z, h in seats.get(mk, []):
+                if kind == "bed" and mk in seats.get("_auto", []):
+                    z = -9999.99                # auto-placed bed: lie at the height the vanilla bed uses
+                L.append(f"    SeatAdd({round(x * 100)}, {round(y * 100)}, {round(z * 100)}, {round(h * 10000)});")
+            L.append(f"    MakeFurniture({q(ob['static'])}, {q(ob['name'])}, {q(ob['model'])}, {q(swap)}, "
+                     f"{q(ob.get('template', ''))}, {'True' if b else 'False'}, {bargs}, "
+                     f"{2 if kind == 'bed' else 1});")
+        elif kind == "light":
+            nm = ob.get("name", ob["static"])
+            cr, cg, cb = light_colour(nm, ob.get("light_colour", ""))
+            rad = num(nm, "light range", ob.get("light_range"))
+            fade = num(nm, "brightness", ob.get("brightness"))
+            mount = str(ob.get("mount", "floor")).lower()
+            hint = {"ceiling": "ceiling", "wall": "wall"}.get(mount, "lamp")
+            powered = str(ob.get("powered", True)).lower() not in ("false", "no", "0")
+            L.append(f"    MakeLight({q(ob['static'])}, {q(nm)}, {q(ob['model'])}, {q(swap)}, "
+                     f"{q(ob.get('template', ''))}, {q(hint)}, {'True' if powered else 'False'}, "
+                     f"{'True' if b else 'False'}, {bargs}, {cr}, {cg}, {cb}, "
+                     f"{round(rad * 70) if rad >= 0 else -1}, {round(fade * 100) if fade >= 0 else -1});")
+        elif kind == "door":
+            gar = str(ob.get("door_motion", "") or "").lower() == "garage"
+            if str(ob.get("door_motion", "") or "").lower() == "animated":   # the nif stage measured it
+                try:
+                    with open(os.path.join(cfg["_build"], "_work", "forge_door.json")) as f:
+                        gar = bool(json.load(f).get("garage"))
+                except (OSError, ValueError):
+                    pass
+            L.append(f"    MakeDoor({q(ob['static'])}, {q(ob['name'])}, {q(ob['model'])}, {q(swap)}, "
+                     f"{q(ob.get('template', ''))}, {'True' if gar else 'False'}, {'True' if b else 'False'}, {bargs});")
+        elif kind == "switch":
+            L.append(f"    MakeSwitch({q(ob['static'])}, {q(ob['name'])}, {q(ob['model'])}, {q(swap)}, "
+                     f"{q(ob.get('template', ''))}, {'True' if b else 'False'}, {bargs});")
+        elif kind == "container":
+            L.append(f"    MakeContainer({q(ob['static'])}, {q(ob['name'])}, {q(ob['model'])}, {q(swap)}, "
+                     f"{q(ob.get('template', ''))}, {'True' if b else 'False'}, {bargs});")
+        else:
+            L.append(f"    MakeStatic({q(ob['static'])}, {q(ob['name'])}, {q(ob['model'])}, {q(swap)}, "
+                     f"{'True' if b else 'False'}, {bargs});")
+        for av, v in parse_gives(ob.get("name", ob["static"]), ob.get("gives", "")):
+            L.append(f"    PropAdd({q(av)}, {round(v * 1000)});")
+        L.append(f"    ApplyProps({q(SIGS[kind])}, {q(ob['static'])}, {'False' if kind == 'static' else 'True'});")
+    # an empty Tab name or keyword (the window leaves empty fields out): defaults, not a crash
+    tab = dict(pc.get("tab") or {})
+    _stem = os.path.splitext(pc["file"])[0]
+    _sub = " ".join(str(pc.get("submenu", "") or "").split())
+    if not str(tab.get("name", "") or "").strip() and (pc.get("place") or {}).get("kind") == "category":
+        tab["name"] = _stem                     # straight into a category: no tab is made, nothing to say
+    elif not str(tab.get("name", "") or "").strip():
+        if _sub:            # New submenu with no Tab name: one level, a tab with that name, objects in it
+            tab["name"] = _sub
+            print(f"[plugin] Tab name is empty: \"{_sub}\" (New submenu) is made as your tab, holding the "
+                  "objects itself (no extra level; give a Tab name to put a tab inside the submenu)", flush=True)
+        else:
+            tab["name"] = (cfg.get("mod") or {}).get("name") or _stem
+            print(f"[plugin] Tab name is empty: the tab is called \"{tab['name']}\" (the mod's name)", flush=True)
+    if not str(tab.get("keyword", "") or "").strip():
+        tab["keyword"] = re.sub(r"[^A-Za-z0-9_]", "", _stem) + "_WorkshopFilter"
+    place = effective_place(pc)
+    if place.get("kind") in ("list", "category") and place.get("file") and place.get("id"):
+        L.append(f"    SetPlace({q(place['kind'])}, {q(place['file'])}, {q(place['id'])}, "
+                 f"{q(place.get('label', ''))});")
+    L.append(f"    MakeTab({q(tab['keyword'])}, {q(tab['name'])}, {q(pc.get('menu', 'Decorations'))});")
+    if tab.get("icon"):
+        L.append(f"    MakeTabIcon({q(tab['icon'])}, {q(tab.get('icon_mesh', pc['objects'][0]['model']))});")
+    sub = submenu_ids(pc)
+    if sub:
+        L.append(f"    MakeSubmenu({q(sub['list'])}, {q(sub['keyword'])}, {q(sub['name'])}, {q(sub['icon'])}, "
+                 f"{q(tab.get('icon_mesh', pc['objects'][0]['model']) if tab.get('icon') else '')});")
+    for k, v in pc.get("components", {}).items():
+        L.append(f"    CompAdd({q(k)}, {int(v)});")
+    for ob in pc["objects"]:
+        swap = swap_of.get(ob.get("skin", ""), "") if ob.get("skin") else ""
+        for pk in split_list(ob.get("perks", "")):
+            L.append(f"    PerkAdd({q(pk)});")
+        L.append(f"    MakeRecipe({q(ob['recipe'])}, {q(SIGS[ob.get('type', 'static')])}, {q(ob['static'])}, "
+                 f"{q(ob.get('icon', ''))}, "
+                 f"{q(ob['model'])}, {q(swap)}, {q(' '.join(str(ob.get('description', '')).split()))});")
+    L.append(f"    WriteIni({q(ini_dir + os.sep)}, {q(ini_name(cfg))});")
+    for x in robco_adds(cfg.get("_data_dir", "")) if cfg.get("_data_dir") else []:
+        L.append(f"    RobcoAdd({q(x)});")
+    L.append(f"    DumpMenus({q(MENUS_CACHE + '.new')});")
+    L.append("  end;")
+    L.append("  ForgeEnd;")
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(here, "forgelib", "plugin_lib.pas"), encoding="utf-8") as f:
+        lib = f.read()
+    return lib + "\nfunction Initialize: integer;\nbegin\n  Result := 0;\n" + "\n".join(L) + "\nend;\n\nend.\n"
+
+
+# every workshop menu in the user's load order, written by each plugin build for the GUI's picker
+MENUS_CACHE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "menus_cache.txt")
+
+
+def merge_menus(new, path, full=False):
+    """add this build's menu lists to the saved ones: a quicker build (fewer plugins loaded) keeps
+    the mod menus an earlier 'Load all my mods' build found; lists seen now are updated. A build
+    loads only some plugins, so a list it sees (a vanilla menu) misses the entries other mods add
+    to it: those are kept from before. full = a scan of the whole load order: its lists replace
+    the saved ones as they are (a mod taken out of the load order goes)."""
+    if not os.path.isfile(new):
+        return
+    def lines(fn):
+        d = {}
+        if os.path.isfile(fn):
+            with open(fn, encoding="utf-8", errors="replace") as f:
+                for ln in f:
+                    h = ln.split("\t")[0].split("|")
+                    if len(h) >= 5 and h[0] == "L":
+                        d[f"{h[1]}|{h[2]}".lower()] = ln.rstrip("\r\n")
+        return d
+    old, cur = lines(path), lines(new)
+    added = len(set(cur) - set(old))
+    if not full:
+        for k, ln in list(cur.items()):
+            if k not in old:
+                continue
+            parts = ln.split("\t")
+            have = {"|".join(e.split("|")[1:3]).lower() for e in parts[1:]}
+            keep = [e for e in old[k].split("\t")[1:]
+                    if "|".join(e.split("|")[1:3]).lower() not in have]
+            if keep:
+                cur[k] = "\t".join(parts + keep)
+    old.update(cur)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("".join(v + "\n" for v in old.values()))
+    os.remove(new)
+    print(f"[plugin] menu list for the Submenu picker: {len(old)} menu lists saved"
+          + (f" ({added} new)" if added else ""), flush=True)
+
+
+def read_menus(path=MENUS_CACHE):
+    """menus_cache.txt -> (lists, roots): lists[key] = dict(file, id, edid, name, kids=[(sig, key)]),
+    roots = keys of the lists no other menu list contains. key = 'file|id'."""
+    lists, names = {}, {}
+    if not os.path.isfile(path):
+        return {}, []
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            parts = line.rstrip("\r\n").split("\t")
+            head = parts[0].split("|")
+            if len(head) < 5 or head[0] != "L":
+                continue
+            key = f"{head[1]}|{head[2]}".lower()
+            kids = []
+            for e in parts[1:]:
+                x = e.split("|")
+                if len(x) < 5:
+                    continue
+                k = f"{x[1]}|{x[2]}".lower()
+                names[k] = dict(sig=x[0], file=x[1], id=x[2], edid=x[3], name=x[4])
+                kids.append((x[0], k))
+            lists[key] = dict(sig="FLST", file=head[1], id=head[2], edid=head[3], name=head[4], kids=kids)
+    for k, v in names.items():
+        if k not in lists:
+            lists.setdefault(k, dict(v, kids=[]))
+    inside = {k for v in lists.values() for _, k in v["kids"]}
+    # a real menu tree ends in categories: drop lists with no category anywhere below them
+    memo = {}
+
+    def has_cat(k, seen=()):
+        if k in memo:
+            return memo[k]
+        v = lists.get(k)
+        if v is None or k in seen:
+            return False
+        r = v["sig"] == "KYWD" or any(has_cat(c, seen + (k,)) for _, c in v["kids"])
+        memo[k] = r
+        return r
+    roots = [k for k, v in lists.items() if v["sig"] == "FLST" and k not in inside and has_cat(k)]
+    for v in lists.values():
+        v["kids"] = [(s_, c) for s_, c in v["kids"] if has_cat(c)]
+    return lists, roots
+
+
+DLCS = ["DLCRobot.esm", "DLCworkshop01.esm", "DLCCoast.esm", "DLCworkshop02.esm", "DLCworkshop03.esm",
+        "DLCNukaWorld.esm"]
+
+
+def game_plugins_txt():
+    """the game's own load order (what your mod manager or the launcher wrote)"""
+    base = os.environ.get("LOCALAPPDATA", "")
+    p = os.path.join(base, "Fallout4", "plugins.txt")
+    return p if base and os.path.isfile(p) else ""
+
+
+def masters_of(path):
+    """lower-case master file names from a plugin's header (TES4 record, MAST fields)"""
+    import struct
+    try:
+        with open(path, "rb") as f:
+            head = f.read(24)
+            if head[:4] != b"TES4":
+                return set()
+            body = f.read(struct.unpack("<I", head[4:8])[0])
+    except OSError:
+        return set()
+    out, i = set(), 0
+    while i + 6 <= len(body):
+        typ, size = body[i:i + 4], struct.unpack("<H", body[i + 4:i + 6])[0]
+        if typ == b"MAST":
+            out.add(body[i + 6:i + 6 + size].rstrip(b"\0").decode("cp1252", "replace").lower())
+        i += 6 + size
+    return out
+
+
+def load_list(data, name, pc, tools):
+    """plugins for FO4Edit to load, in load order, the project's plugin last:
+    the DLCs you have (their menus are always offered), the mod a picked submenu comes from, and,
+    with 'Load all my mods' on in Settings, every plugin active in your load order"""
+    have = lambda p: os.path.isfile(os.path.join(data, p))
+    out = [d for d in DLCS if have(d)]
+    active = []
+    pt = game_plugins_txt()
+    if pt:
+        with open(pt, encoding="utf-8", errors="replace") as f:
+            for ln in f:
+                ln = ln.strip()
+                if ln.startswith("*") and ln[1:].lower() != name.lower() and have(ln[1:]):
+                    active.append(ln[1:])
+    active = [a for a in active if name.lower() not in masters_of(os.path.join(data, a))]
+    want = set()
+    if str(tools.get("scan_mods", "")).lower() in ("true", "1", "yes"):
+        want = {a.lower() for a in active}
+        print(f"[plugin] loading all {len(active)} active plugins from {pt} (Settings: Load all my mods); "
+              "FO4Edit takes longer", flush=True)
+    place = (pc.get("place") or {}).get("file", "")
+    if place and place.lower() not in {d.lower() for d in DLCS} | {"fallout4.esm"}:
+        if not have(place):
+            print(f"[plugin] !! the picked submenu comes from {place}, which isn't in your Data folder", flush=True)
+        want.add(place.lower())
+        if place.lower() not in {a.lower() for a in active}:
+            active.append(place)
+    seen = {d.lower() for d in out}
+    for a in active:                           # in your load order; FO4Edit adds their masters itself
+        if a.lower() in want and a.lower() not in seen:
+            out.append(a)
+            seen.add(a.lower())
+    return out + [name]
+
+
+def robco_adds(data):
+    """menu entries RobCo Patcher adds while the game runs, from Data\\F4SE\\Plugins\\RobCo_Patcher\\
+    Formlist\\*.ini (FO4RGE writes these for its tabs): ['target.esm|HEX>added.esp|HEX', ...]"""
+    import glob, re
+    out = []
+    base = os.path.join(data, "F4SE", "Plugins", "RobCo_Patcher", "Formlist")
+    def norm(ref):
+        if "|" not in ref:
+            return None
+        f, h = ref.rsplit("|", 1)
+        h = h.strip().upper().removeprefix("0X").lstrip("0") or "0"
+        return f"{f.strip().lower()}|{h}"
+    for ini in glob.glob(os.path.join(base, "**", "*.ini"), recursive=True):
+        try:
+            with open(ini, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except OSError:
+            continue
+        for ln in text.splitlines():
+            ln = ln.split(";")[0].strip()
+            m = re.match(r"(?i)filterByFormLists\s*=\s*([^:]+):.*?formsToAdd\s*=\s*([^:]+)", ln)
+            if not m:
+                continue
+            for t in m.group(1).split(","):
+                for a in m.group(2).split(","):
+                    nt, na = norm(t), norm(a)
+                    if nt and na:
+                        out.append(f"{nt}>{na}")
+    return out
+
+
+def robco_lines(data):
+    return "".join(f"  RobcoAdd({q(x)});\n" for x in robco_adds(data))
+
+
+def scan_menus(tools, say=print):
+    """run FO4Edit over your whole load order (every active plugin, read only) and save the workshop
+    menus it finds for the Submenu picker. Returns True if it worked."""
+    xedit, data = tools.get("xedit", ""), tools.get("data_dir", "")
+    if not os.path.isfile(xedit):
+        say("FO4Edit not found: set it in Settings")
+        return False
+    if not os.path.isfile(os.path.join(data, "Fallout4.esm")):
+        say("no Fallout4.esm in the Data folder set in Settings")
+        return False
+    have = lambda p: os.path.isfile(os.path.join(data, p))
+    plugins = [d for d in DLCS if have(d)]
+    pt = game_plugins_txt()
+    if pt:
+        with open(pt, encoding="utf-8", errors="replace") as f:
+            for ln in f:
+                ln = ln.strip()
+                if ln.startswith("*") and have(ln[1:]) and ln[1:].lower() not in {x.lower() for x in plugins}:
+                    plugins.append(ln[1:])
+    else:
+        say("your load order (plugins.txt) wasn't found: only the DLC menus can be listed")
+    work = os.path.join(os.path.dirname(MENUS_CACHE), "_menuscan")
+    os.makedirs(work, exist_ok=True)
+    with open(os.path.join(work, "plugins.txt"), "w", encoding="utf-8") as f:
+        f.write("".join("*" + p + "\n" for p in plugins))
+    new = MENUS_CACHE + ".new"
+    if os.path.isfile(new):
+        os.remove(new)
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(here, "forgelib", "plugin_lib.pas"), encoding="utf-8") as f:
+        lib = f.read()
+    script = os.path.join(work, "forge_menuscan.fo4pas")
+    with open(script, "w", encoding="utf-8") as f:
+        f.write(lib + "\nfunction Initialize: integer;\nbegin\n  Result := 0;\n  logSL := TStringList.Create;\n"
+                "  robcoSL := TStringList.Create;\n" + robco_lines(data) +
+                f"  DumpMenus({q(new)});\n  logSL.Free;\nend;\n\nend.\n")
+    say(f"scanning {len(plugins)} plugins with FO4Edit (read only, nothing is changed). "
+        "FO4Edit 4.1.5: press OK in Module Selection, then close FO4Edit when it says you can")
+    t0 = time.time()
+    xlog = os.path.join(work, "fo4edit_log.txt")
+    if os.path.isfile(xlog):
+        os.remove(xlog)
+    subprocess.run([xedit, f"-script:{script}", "-autoload", "-autoexit",
+                    f"-P:{os.path.join(work, 'plugins.txt')}", f"-R:{xlog}"])
+    # a report of what was looked at, to see why a menu is missing
+    import glob
+    rep = [f"load order file: {pt or 'NOT FOUND (looked in %LOCALAPPDATA%\\Fallout4\\plugins.txt)'}",
+           f"Data folder: {data}", f"plugins given to FO4Edit ({len(plugins)}):"] + [f"  {p}" for p in plugins]
+    ibase = os.path.join(data, "F4SE", "Plugins", "RobCo_Patcher", "Formlist")
+    inis = glob.glob(os.path.join(ibase, "**", "*.ini"), recursive=True)
+    rep += ["", f"RobCo Patcher Formlist inis in {ibase}: {len(inis)}"] + [f"  {os.path.relpath(i, ibase)}" for i in inis]
+    rep += [f"menu additions read from them: {len(robco_adds(data))}"] + [f"  {a}" for a in robco_adds(data)]
+    rep += ["", "FO4EDIT SAYS:"]
+    if os.path.isfile(xlog):
+        with open(xlog, encoding="utf-8", errors="replace") as f:
+            rep += [ln.rstrip() for ln in f if "[forge]" in ln or "rror" in ln]
+    else:
+        rep.append("  (no FO4Edit log)")
+    report = os.path.join(work, "scan_report.txt")
+    with open(report, "w", encoding="utf-8") as f:
+        f.write("\n".join(rep) + "\n")
+    if not os.path.isfile(new):
+        say(f"the scan saved nothing (after {time.time() - t0:.0f}s): see {os.path.join(work, 'fo4edit_log.txt')}")
+        return False
+    merge_menus(new, MENUS_CACHE, full=True)
+    say(f"scan done in {time.time() - t0:.0f}s ({len(plugins)} plugins, {len(inis)} RobCo Patcher inis). "
+        f"Details: {report}")
+    return True
+
+
+def menus_stale():
+    """True when there's no menu list yet, or your load order changed since it was made"""
+    if not os.path.isfile(MENUS_CACHE):
+        return True
+    pt = game_plugins_txt()
+    return bool(pt) and os.path.getmtime(pt) > os.path.getmtime(MENUS_CACHE)
+
+
+def _hash(path):
+    if not os.path.isfile(path):
+        return None
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def run(cfg, pdir, tools, script_only=False):
+    merge_target.said = False
+    sp = submenu_problem(cfg.get("plugin") or {})
+    if sp:
+        print(f"[plugin] !! {sp}")
+        return 1
+    pc, target = merge_target(cfg, pdir)
+    cfg = dict(cfg, plugin=pc, _merge_into=target)
+    work = os.path.join(cfg["_build"], "_work")
+    os.makedirs(work, exist_ok=True)
+    out_data = os.path.join(cfg["_build"], "Data")
+    result_path = os.path.join(work, "plugin_result.txt")
+    ini_dir = os.path.join(out_data, "F4SE", "Plugins", "RobCo_Patcher", "Formlist")
+    script = os.path.join(work, "forge_plugin.fo4pas")       # .fo4pas = FO4Edit script mode
+    cfg = dict(cfg, _data_dir=tools.get("data_dir", ""))
+    with open(script, "w", encoding="utf-8") as f:
+        f.write(generate(cfg, pdir, result_path, ini_dir))
+    print(f"[plugin] script {script}")
+    if script_only:
+        return 0
+    old_ini = os.path.join(ini_dir, ini_name(cfg))
+    if os.path.isfile(old_ini):                 # written again if the menu still needs one
+        os.remove(old_ini)
+
+    xedit, data = tools.get("xedit", ""), tools.get("data_dir", "")
+    if not os.path.isfile(xedit):
+        print(f"[plugin] !! FO4Edit not found: '{xedit}' (set xedit in tools.toml)")
+        return 1
+    if not os.path.isfile(os.path.join(data, "Fallout4.esm")):
+        print(f"[plugin] !! no Fallout4.esm in data_dir '{data}'")
+        return 1
+    name = pc["file"]
+    live = os.path.join(data, name)
+    backup = live + ".forge-backup"
+    source = os.path.join(pdir, pc["start_from"]) if pc.get("start_from") else ""
+    if target:
+        if not os.path.isfile(target):
+            print(f"[plugin] !! the plugin to add to isn't there: {target}")
+            return 1
+        # start from a copy (the plugin itself may be the one in Data, which is moved aside below);
+        # a backup of it, as it was, goes in build\_work\backups (the last 10 are kept)
+        bdir = os.path.join(work, "backups")
+        os.makedirs(bdir, exist_ok=True)
+        bak = os.path.join(bdir, f"{name}.{time.strftime('%Y%m%d-%H%M%S')}")
+        shutil.copy2(target, bak)
+        for old in sorted(f for f in os.listdir(bdir) if f.startswith(name + "."))[:-10]:
+            os.remove(os.path.join(bdir, old))
+        source = os.path.join(work, "merge_start", name)
+        os.makedirs(os.path.dirname(source), exist_ok=True)
+        shutil.copy2(target, source)
+        print(f"[plugin] adding this project's objects to the existing {target}")
+        print(f"[plugin]   (its other records are left alone; a backup of it is in {bak})")
+    if os.path.exists(backup):
+        print(f"[plugin] !! {backup} exists from an earlier run that didn't finish.")
+        print("[plugin]    If Data\\" + name + " is missing, rename the backup back to it; else delete the backup.")
+        return 1
+    if source and not os.path.isfile(source) and os.path.isfile(live):
+        os.makedirs(os.path.dirname(source), exist_ok=True)
+        shutil.copy2(live, source)
+        print(f"[plugin] first run: copied your current Data\\{name} to {source} (keeps its FormIDs)")
+    if os.path.isfile(os.path.join(out_data, name)):
+        os.remove(os.path.join(out_data, name))
+    if os.path.isfile(result_path):
+        os.remove(result_path)
+    with open(os.path.join(work, "plugins.txt"), "w") as f:
+        f.write("".join("*" + p + "\n" for p in load_list(data, name, pc, tools)))
+
+    had_live = os.path.isfile(live)
+    moved = False
+    rc = 1
+    try:
+        if had_live:
+            os.replace(live, backup)                       # rename: mod-manager hardlinks untouched
+            moved = True
+        if source and os.path.isfile(source):
+            shutil.copy2(source, live)
+        else:
+            print(f"[plugin] no existing {name}: FO4Edit will create a new one")
+        cmd = [xedit, f"-script:{script}", "-autoload", "-autoexit",
+               f"-P:{os.path.join(work, 'plugins.txt')}", f"-R:{os.path.join(work, 'fo4edit_log.txt')}"]
+        before = _hash(live)
+        print("[plugin] running FO4Edit. FO4Edit 4.1.5 needs two clicks (newer builds do it alone):", flush=True)
+        print("[plugin]   1. Module Selection: press OK", flush=True)
+        print("[plugin]   2. when it says 'You can close this application now', close FO4Edit", flush=True)
+        print("[plugin]      (it saves by itself as it closes: 'Done saving')", flush=True)
+        t0 = time.time()
+        proc = subprocess.run(cmd)
+        print(f"[plugin] FO4Edit finished in {time.time() - t0:.0f}s, exit code {proc.returncode}")
+        res = open(result_path, encoding="utf-8", errors="replace").read().splitlines() \
+            if os.path.isfile(result_path) else []
+        for line in res:
+            if not line.startswith("FORGE-"):
+                print("[plugin]", line)
+        passed = bool(res) and res[-1] == "FORGE-PASS"
+        if not res:
+            print("[plugin] !! the script left no result: see build\\_work\\fo4edit_log.txt")
+        elif passed and not os.path.isfile(live):
+            print(f"[plugin] !! the script passed but there is no Data\\{name} afterwards")
+        elif passed and before is not None and _hash(live) == before:
+            print(f"[plugin] note: {name} is unchanged. Either it was already up to date (fine),")
+            print("[plugin]       or FO4Edit didn't save (it should say 'Done saving' as it closes).")
+            os.makedirs(out_data, exist_ok=True)
+            shutil.copy2(live, os.path.join(out_data, name))
+            rc = 0
+        elif passed:
+            os.makedirs(out_data, exist_ok=True)
+            shutil.copy2(live, os.path.join(out_data, name))
+            if source:
+                os.makedirs(os.path.dirname(source) or ".", exist_ok=True)
+                shutil.copy2(live, source)
+            rc = 0
+    finally:
+        if (moved or not had_live) and os.path.isfile(live):
+            os.remove(live)                                # the staged copy (result was saved above)
+        if moved:
+            os.replace(backup, live)
+    merge_menus(MENUS_CACHE + ".new", MENUS_CACHE)
+    if rc == 0 and target:
+        shutil.copy2(os.path.join(out_data, name), target)
+        print(f"[plugin] saved back to {target}")
+    if rc == 0:
+        print(f"[plugin] PASS {os.path.join(out_data, name)}")
+    else:
+        print("[plugin] FAILED; your Data folder is unchanged")
+    return rc

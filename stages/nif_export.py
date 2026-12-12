@@ -1,0 +1,1722 @@
+"""
+forge stage "nif": export a Fallout 4 .nif with PyNifly, with every NifSkope fix built in,
+then re-import the result and check it.  Runs inside Blender (forge.py starts it):
+    blender --background --python stages/nif_export.py -- <project.toml>
+
+What it sets up before export (all learned from PyNifly 30.4's own imports):
+  * root empty "<root>:ROOT" with pynRoot=True        -> no extra "Scene Root" node
+  * empty "BSXFlags:BSX" under it, pyn_bsxflags        -> BSXFlags (e.g. HAVOC | ARTICULATED = 130)
+  * per shape material: BSLSP_Shader_Name + texture set -> the .bgsm Name field, no typos/spaces
+  * NiAlphaProperty_flags/_threshold where asked        -> see-through glass
+  * CAST_SHADOWS in the shader flags                    -> shadows like vanilla
+  * collision object + Copy Transforms constraint on the root
+  * optional height offset (game units) for meshes and collision
+"""
+import bpy, os, re, sys, math, tomllib
+from mathutils import Matrix
+
+args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+if not args:
+    sys.exit("usage: blender --background --python nif_export.py -- project.toml")
+PROJECT = os.path.abspath(args[0])
+PDIR = os.path.dirname(PROJECT)
+DRY = "--dry-run" in args            # set up only (works without PyNifly), no export/check
+with open(PROJECT, "rb") as f:
+    cfg = tomllib.load(f)
+nif = cfg["nif"]
+ROOT = nif["root"]
+BUILD = os.path.join(PDIR, "build", os.path.splitext(os.path.basename(PROJECT))[0])   # one per project
+OUT = os.path.join(BUILD, "Data", "Meshes", nif["output"])
+errors = []
+
+
+def log(*a):
+    print("[nif]", *a, flush=True)
+
+
+def fail(msg):
+    errors.append(msg)
+    print("[nif] !!", msg, flush=True)
+
+
+def clean(path):
+    """backslashes, no stray spaces, no leading Data\\"""
+    p = path.strip().replace("/", "\\")
+    while "\\\\" in p:
+        p = p.replace("\\\\", "\\")
+    if p.lower().startswith("data\\"):
+        p = p[5:]
+    return p
+
+
+have_pyn = hasattr(bpy.types.Object, "pyn_bsxflags") and hasattr(bpy.ops.export_scene, "pynifly")
+if not have_pyn and not DRY:
+    sys.exit("[nif] !! PyNifly is not loaded in this Blender. Enable it in Preferences > Add-ons.")
+
+# ------------------------------------------------------------------ open the source blend
+src = os.path.join(PDIR, nif["blend"])
+log("opening", src)
+bpy.ops.wm.open_mainfile(filepath=src)
+objs = bpy.data.objects
+
+# ------------------------------------------------------------------ root
+root = objs.get(f"{ROOT}:ROOT")
+if root is None:
+    root = objs.new(f"{ROOT}:ROOT", None)
+    bpy.context.scene.collection.objects.link(root)
+root.parent = None
+root.matrix_world = Matrix.Identity(4)
+for o in objs:                                  # exactly one root
+    if o is not root and o.get("pynRoot"):
+        del o["pynRoot"]
+root["pynRoot"] = True
+root["pynBlockName"] = "NiNode"
+root["pynNodeName"] = ROOT
+root["PYN_GAME"] = "FO4"
+log("root", root.name)
+
+dz = float(nif.get("z_offset", 0.0))
+SCALE = float(nif.get("scale", 1.0))         # 70 for a model made in meters (1 game unit = 1.43 cm)
+_mkey = nif["output"].replace("/", "\\").lower()
+LIGHTS = [ob for ob in cfg.get("plugin", {}).get("objects", [])
+          if ob.get("type") == "light" and str(ob.get("model", "")).replace("/", "\\").lower() == _mkey]
+MOUNT = str(LIGHTS[0].get("mount", "floor")).lower() if LIGHTS else "floor"
+if MOUNT == "ceiling":                        # hangs from the ceiling: its top goes at the object's origin
+    _tops = [(o.matrix_world @ v.co).z for o in objs if o.type == "MESH" and o.visible_get()
+             for v in o.data.vertices]
+    if _tops:
+        dz = -max(_tops) * SCALE              # replaces the height offset: the top goes to 0
+        log(f"ceiling light: moved down {max(_tops) * SCALE:.1f} so it hangs from its top")
+# Switches: the part that moves (an object named Switch, Toggle, Lever... or the one set on the
+# object) gets its own node and the vanilla switch's animations; the back of the switch goes on the
+# wall (y = 0, like the vanilla switch box), facing -Y.
+SWITCHES = [ob for ob in cfg.get("plugin", {}).get("objects", [])
+            if ob.get("type") == "switch" and str(ob.get("model", "")).replace("/", "\\").lower() == _mkey]
+MOVING = set()
+dx = dy = 0.0
+if SWITCHES:
+    sob = SWITCHES[0]
+    want = str(sob.get("moving_part", "") or "").strip()
+    if want:
+        MOVING = {n.strip() for n in want.split(",") if n.strip()}
+        for n in MOVING:
+            if objs.get(n) is None:
+                fail(f"switch: moving part '{n}' isn't in the blend")
+    else:
+        MOVING = {o.name for o in objs if o.type == "MESH" and
+                  re.match(r"^(switch|toggle|lever|handle|button|knob|rocker)([ ._-]?\d+)?$", o.name, re.I)}
+        if not MOVING:
+            fail("switch: no moving part. Name the part that flips Switch (or Toggle / Lever) in "
+                 "Blender, or set Moving part on the object")
+    _vs = [o.matrix_world @ v.co for o in objs if o.type == "MESH" and o.visible_get()
+           for v in o.data.vertices]
+    if _vs:
+        dx = -(min(v.x for v in _vs) + max(v.x for v in _vs)) / 2 * SCALE
+        dy = -max(v.y for v in _vs) * SCALE           # back on the wall
+        dz = -(min(v.z for v in _vs) + max(v.z for v in _vs)) / 2 * SCALE
+        log(f"switch: moving part {', '.join(sorted(MOVING)) or '?'}; back of the switch put on the wall "
+            "(y = 0, front = -Y), centred on the origin")
+    for n in MOVING:
+        if objs.get(n) is not None:
+            objs[n]["forge_moving"] = 1
+# Doors: the parts that open (all of the model, or the parts named on the object; several door
+# leaves separated by ';') each get a node and Open / Close animations, as vanilla workshop doors
+# (Workshop_MetalMeshDoorSm01.nif): swing on a hinge, slide sideways or lift. Each leaf's collision
+# moves with it. The origin goes at the bottom centre, as vanilla doors.
+DOORS = [ob for ob in cfg.get("plugin", {}).get("objects", [])
+         if ob.get("type") == "door" and str(ob.get("model", "")).replace("/", "\\").lower() == _mkey]
+LEAVES = []                                   # [set of blend object names] per door leaf
+DOOR_ROT = Matrix.Identity(4)                 # a door modelled sideways (width along Y): turned to face front
+ANIM = None                                   # a door's own animation, sampled (Opens by = animated)
+
+
+def _act_range(o):
+    """the frame range of the actions moving o (its own and its parents'), or None"""
+    lo_, hi_ = None, None
+    while o is not None:
+        ad = o.animation_data
+        if ad and ad.action:
+            a, b = ad.action.frame_range
+            lo_ = a if lo_ is None else min(lo_, a)
+            hi_ = b if hi_ is None else max(hi_, b)
+        o = o.parent
+    return None if lo_ is None else (lo_, hi_)
+
+
+def _mdiff(a, b):
+    return max(abs(a[i][j] - b[i][j]) for i in range(4) for j in range(4))
+
+
+def sample_animation(dob, meshes):
+    """the blend's own keyframed animation of a door: Open = its first movement, Close = its second
+    (or Open backwards), sampled at the game's 30 frames a second. Leaves the scene at the closed pose."""
+    sc = bpy.context.scene
+    rng = [r_ for r_ in (_act_range(objs[n]) for n in meshes) if r_]
+    if not rng:
+        fail("door: Opens by = animated, but nothing in the blend is animated (no keyframes)")
+        return None
+    f_lo, f_hi = int(math.floor(min(r_[0] for r_ in rng))), int(math.ceil(max(r_[1] for r_ in rng)))
+    fps = sc.render.fps / (sc.render.fps_base or 1.0)
+    mats = {}
+    for f in range(f_lo, f_hi + 1):
+        sc.frame_set(f)
+        mats[f] = {n: objs[n].matrix_world.copy() for n in meshes}
+    size = max(1e-6, max(abs(c) for m in mats[f_lo].values() for c in m.translation) or 1.0)
+    eps = 1e-5 * max(1.0, size)
+    moving = {f: any(_mdiff(mats[f][n], mats[f - 1][n]) > eps for n in meshes) for f in range(f_lo + 1, f_hi + 1)}
+    segs, f = [], f_lo + 1
+    while f <= f_hi:
+        if moving[f]:
+            a = f - 1
+            while f <= f_hi and moving[f]:
+                f += 1
+            segs.append((a, f - 1))
+        else:
+            f += 1
+    want = str(dob.get("anim_frames", "") or "").strip()
+    if want:
+        segs = []
+        for part in want.split(","):
+            m = re.match(r"^\s*(-?\d+)\s*-\s*(-?\d+)\s*$", part)
+            if not m:
+                fail(f"animation frames '{want}': write them as 0-60, 150-210")
+                return None
+            segs.append((int(m.group(1)), int(m.group(2))))
+        for a, b in segs:
+            if b <= a:
+                fail(f"animation frames {a}-{b}: the end must come after the start")
+                return None
+    if not segs:
+        fail("door: Opens by = animated, but nothing moves in the blend's animation")
+        return None
+    op = segs[0]
+    cl = segs[1] if len(segs) > 1 else None
+    if len(segs) > 2:
+        log(f"door animation: {len(segs)} movements in the blend; frames {op[0]}-{op[1]} are Open, "
+            f"{cl[0]}-{cl[1]} Close, the rest is left out (set Animation frames to choose)")
+
+    def frames(a, b):
+        n = max(2, int(round((b - a) / fps * 30)) + 1)
+        return [a + (b - a) * k / (n - 1) for k in range(n)]
+
+    def at(fr):
+        i_, frac = int(math.floor(fr)), fr - math.floor(fr)
+        sc.frame_set(i_, subframe=frac)
+        return {n: objs[n].matrix_world.copy() for n in meshes}
+
+    sc.frame_set(op[0])
+    rest = {n: objs[n].matrix_world.copy() for n in meshes}
+    o_s = [at(fr) for fr in frames(*op)]
+    c_s = [at(fr) for fr in frames(*cl)] if cl else None
+    moved = [n for n in meshes if any(_mdiff(sm[n], rest[n]) > eps for sm in o_s + (c_s or []))]
+    if c_s is not None:
+        worst = max(_mdiff(c_s[-1][n], rest[n]) for n in meshes)
+        if worst > max(eps, 1e-3 * size):
+            log("!! warning: the door doesn't end its Close where its Open starts; it will jump back "
+                "when it closes (set Animation frames)")
+        if any(_mdiff(c_s[0][n], o_s[-1][n]) > max(eps, 1e-3 * size) for n in meshes):
+            log("!! warning: Close doesn't start where Open ends: is the first movement really the "
+                "opening? (set Animation frames, e.g. the opening's frames first)")
+    sc.frame_set(op[0])                         # the closed pose: everything is read from here on
+    bpy.context.view_layer.update()
+    log(f"door animation: Open = frames {op[0]}-{op[1]} ({(op[1] - op[0]) / fps:.2f} s), Close = "
+        + (f"frames {cl[0]}-{cl[1]} ({(cl[1] - cl[0]) / fps:.2f} s)" if cl else "Open backwards")
+        + f", at {fps:g} frames a second; {len(moved)} moving part(s)")
+    return {"rest": rest, "open": o_s, "close": c_s, "moved": moved}
+
+
+if DOORS:
+    dob = DOORS[0]
+    want = str(dob.get("moving_part", "") or "").strip()
+    meshes = [o.name for o in objs if o.type == "MESH" and o.visible_get()]
+    _motion0 = str(dob.get("door_motion", "") or "").lower()
+    if _motion0 == "animated":
+        ANIM = sample_animation(dob, meshes)
+    elif any(_act_range(objs[n]) for n in meshes):
+        bpy.context.scene.frame_set(bpy.context.scene.frame_start)
+        log("door: the blend has its own animation; it's left out (Opens by = animated uses it)")
+    # the blend's own animation never goes into the nif as it is: forge makes Open and Close
+    for o in objs:
+        if o.animation_data:
+            o.animation_data_clear()
+    for a in list(bpy.data.actions):
+        bpy.data.actions.remove(a)
+    if want:
+        for grp in want.split(";"):
+            names = {n.strip() for n in grp.split(",") if n.strip()}
+            for n in names:
+                if objs.get(n) is None:
+                    fail(f"door: part '{n}' isn't in the blend")
+            if names:
+                LEAVES.append(names)
+    else:
+        fixed = re.compile(r"frame|jamb|wall|surround|arch|lintel|threshold|sill", re.I)
+        LEAVES = [{n for n in meshes if not fixed.search(n)}]
+        # a frame not named Frame: the one part whose outline holds all the others (width and height)
+        if len(LEAVES[0]) > 1 and _motion0 not in ("garage", "animated"):
+            def _bb(n):
+                vs = [objs[n].matrix_world @ v.co for v in objs[n].data.vertices]
+                return [min(v[k] for v in vs) for k in range(3)], [max(v[k] for v in vs) for k in range(3)]
+            bbs = {n: _bb(n) for n in LEAVES[0] if objs[n].data.vertices}
+            frames = []
+            for n, (lo_, hi_) in bbs.items():
+                ax = [k for k in range(3) if k != (0 if hi_[0] - lo_[0] < hi_[1] - lo_[1] else 1)]   # width, height
+                if all(lo_[k] <= bbs[m][0][k] + 1e-4 and hi_[k] >= bbs[m][1][k] - 1e-4 for m in bbs if m != n for k in ax) \
+                        and all((hi_[ax[0]] - lo_[ax[0]]) > 1.02 * (bbs[m][1][ax[0]] - bbs[m][0][ax[0]]) for m in bbs if m != n):
+                    frames.append(n)
+            if len(frames) == 1:
+                LEAVES = [LEAVES[0] - set(frames)]
+                log(f"door: {frames[0]} goes round the other parts: it's the frame and stays put "
+                    "(set Moving part to choose yourself)")
+    if ANIM is not None:                        # each part that moves: its own node and keys
+        named = set().union(*LEAVES) if want else set(meshes)
+        LEAVES = [{n} for n in sorted((n for n in ANIM["moved"] if n in named),     # bottom first
+                                      key=lambda n: min((objs[n].matrix_world @ v.co).z for v in objs[n].data.vertices))]
+        still = sorted(n for n in named if n not in ANIM["moved"]) if want else []
+        if still:
+            log(f"door: {', '.join(still)} don't move in the animation: they stay put")
+        if not LEAVES:
+            fail("door: none of the moving parts moves in the blend's animation")
+    # modelled sideways (wider along Y than X): turned a quarter round, so it faces the front as
+    # vanilla doors (width along X); Blender's Front view looks at it
+    if LEAVES and _motion0 != "animated":
+        _mv0 = [objs[n].matrix_world @ v.co for n in set().union(*LEAVES) if objs.get(n) for v in objs[n].data.vertices]
+        if _mv0:
+            ex = max(v.x for v in _mv0) - min(v.x for v in _mv0)
+            ey = max(v.y for v in _mv0) - min(v.y for v in _mv0)
+            if ey > 1.5 * ex:
+                DOOR_ROT = Matrix.Rotation(math.radians(-90), 4, "Z")
+                log("door: it's modelled sideways (wider along Y than X): turned a quarter round to face "
+                    "the front. If it opens the wrong way, use a negative Open angle or the other Hinge side")
+    # two leaves in one mesh (a double door modelled as one part), split down the middle when no face
+    # crosses it. Leaves = 1 keeps it whole, 2 cuts it even where faces cross
+    _nlv = str(dob.get("leaves", "") or "").strip()
+    if len(LEAVES) == 1 and _motion0 in ("swing", "slide", "lift", "") and _nlv != "1":
+        import bmesh as _bm
+        parts = [n for n in LEAVES[0] if objs.get(n) is not None and objs[n].type == "MESH" and objs[n].data.polygons]
+        vv = [DOOR_ROT @ objs[n].matrix_world @ v.co for n in parts for v in objs[n].data.vertices]
+        if vv:
+            xc = (min(v.x for v in vv) + max(v.x for v in vv)) / 2
+            w = max(v.x for v in vv) - xc
+            tol = 1e-4 * max(w, 1e-6)
+            crossing = 0
+            for n in parts:
+                m_ = DOOR_ROT @ objs[n].matrix_world
+                ws = [(m_ @ v.co).x for v in objs[n].data.vertices]
+                crossing += sum(1 for p_ in objs[n].data.polygons
+                                if min(ws[i] for i in p_.vertices) < xc - tol and max(ws[i] for i in p_.vertices) > xc + tol)
+            sides = [sum(1 for v in vv if v.x < xc), sum(1 for v in vv if v.x > xc)]
+            if (_nlv == "2" or crossing == 0) and min(sides) > 0:
+                halves = [set(), set()]
+                shp_new = []
+                for n in parts:
+                    o = objs[n]
+                    m_ = DOOR_ROT @ o.matrix_world
+                    for k, tag in ((0, "L"), (1, "R")):
+                        o2 = o.copy()
+                        o2.data = o.data.copy()
+                        o2.name = f"{n}_{tag}"
+                        for c in o.users_collection:
+                            c.objects.link(o2)
+                        bm = _bm.new()
+                        bm.from_mesh(o2.data)
+                        gone = [f_ for f_ in bm.faces
+                                if ((m_ @ f_.calc_center_median()).x < xc) != (k == 0)]
+                        _bm.ops.delete(bm, geom=gone, context="FACES")
+                        bm.to_mesh(o2.data)
+                        bm.free()
+                        if o2.data.polygons:
+                            halves[k].add(o2.name)
+                            shp_new.append((n, o2.name))
+                        else:
+                            objs.remove(o2)
+                    objs.remove(o)
+                # the Meshes table names the original part: each half gets its row
+                rows = []
+                for sh in nif.get("shapes", []):
+                    hs = [nn for on, nn in shp_new if on == sh.get("object")]
+                    rows += [dict(sh, object=nn) for nn in hs] if hs else [sh]
+                nif["shapes"] = rows
+                LEAVES = [h for h in halves if h]
+                log(f"door: {', '.join(sorted(parts))} holds two leaves (nothing crosses its middle): split in "
+                    "two, each opening on its own" + (" (Leaves = 2)" if _nlv == "2" and crossing else "")
+                    + "; set Leaves = 1 to keep it one door")
+    for i, names in enumerate(LEAVES, 1):
+        for n in names:
+            if objs.get(n) is not None:
+                objs[n]["forge_moving"] = i
+    _vs = [DOOR_ROT @ o.matrix_world @ v.co for o in objs if o.type == "MESH" and o.visible_get() for v in o.data.vertices]
+    # its height: as vanilla unless set (Door height, in metres; 0 = use Scale as it is). Vanilla
+    # workshop doors are 168 units (2.4 m) tall, the garage door's opening 240 (3.43 m)
+    _garage = _motion0 == "garage"
+    _mv = set().union(*LEAVES) if LEAVES else set()
+    _vm = [DOOR_ROT @ o.matrix_world @ v.co for o in objs if o.name in _mv for v in o.data.vertices]
+    if _motion0 in ("garage", "animated") and _vm:
+        _vs = _vm                               # the door itself: its frame and track left out
+        if _motion0 == "animated":              # wider than tall: a garage door
+            _garage = (max(v.x for v in _vm) - min(v.x for v in _vm)) > (max(v.z for v in _vm) - min(v.z for v in _vm))
+    try:
+        _dh = dob.get("door_height", "")
+        _dh = float(_dh) if str(_dh).strip() != "" else (240 / 70 if _garage else 168 / 70)
+    except (TypeError, ValueError):
+        fail(f"door height '{dob.get('door_height')}' isn't a number (metres)")
+        _dh = 0
+    if _vs and _dh > 0:
+        _h0 = max(v.z for v in _vs) - min(v.z for v in _vs)
+        if _h0 > 0:
+            SCALE = _dh * 70 / _h0
+            log(f"door: scaled to {_dh:.2f} m tall"
+                + (" (its moving parts)" if _motion0 in ("garage", "animated") else "") + f" (scale {SCALE:.4g}"
+                + ("" if dob.get("door_height") else ", as vanilla " + ("garage doors" if _garage else "doors"))
+                + "; set Door height to change, 0 to use Scale instead)")
+    if _vs:
+        dx = -(min(v.x for v in _vs) + max(v.x for v in _vs)) / 2 * SCALE
+        dy = -(min(v.y for v in _vs) + max(v.y for v in _vs)) / 2 * SCALE
+        dz = -min(v.z for v in _vs) * SCALE
+    meshes = [o.name for o in objs if o.type == "MESH" and o.visible_get()]       # after any split
+    fr = sorted(set(meshes) - set().union(*LEAVES)) if LEAVES else meshes
+    log(f"door: {len(LEAVES)} leaf/leaves: " + "; ".join(", ".join(sorted(l)) for l in LEAVES)
+        + (f"; fixed frame: {', '.join(fr)}" if fr else "; no fixed frame")
+        + ". Origin at the bottom centre, as vanilla doors")
+shift = Matrix.Translation((dx, dy, dz)) @ Matrix.Scale(SCALE, 4) @ DOOR_ROT
+if SCALE != 1.0:
+    log(f"scale x{SCALE:g}")
+
+
+def evaluated_mesh(o):
+    """a new mesh of o as you see it: modifiers applied, not shared with any other object"""
+    dg = bpy.context.evaluated_depsgraph_get()
+    return bpy.data.meshes.new_from_object(o.evaluated_get(dg), preserve_all_data_layers=True, depsgraph=dg)
+
+
+def bake_transform(o):
+    """put the object's full world transform (parents included) + scale/offset into its vertices;
+    the object ends up unparented at the origin. (Parented models, e.g. from Maya/FBX with a
+    rotated, scaled parent, used to end up rotated and 100x too big.)"""
+    mw = o.matrix_world.copy()
+    me = evaluated_mesh(o)
+    o.modifiers.clear()
+    o.parent = None
+    o.data = me
+    o.matrix_world = Matrix.Identity(4)
+    me.transform(shift @ mw)
+    me.update()
+
+
+# ------------------------------------------------------------------ auto collision
+# collision = "auto": one mesh made from copies of all the shapes (before they're moved), optionally
+# simplified with collision_decimate (0.1-1.0). Your blend isn't changed: forge never saves it.
+COL_NAME = nif.get("collision", "")
+if COL_NAME == "auto":
+    import bmesh
+    COL_NAME = f"{ROOT}_Collision"
+    if objs.get(COL_NAME):
+        objs.remove(objs[COL_NAME])
+    bm = bmesh.new()
+    used = []
+    for sh in nif["shapes"]:                    # each object once, even when split by material
+        if sh.get("collision", True) and sh["object"] not in used:
+            used.append(sh["object"])
+    LEAF_COLS = {}
+    if LEAVES:                                  # door leaves: a collision each, moving with them
+        for i, names in enumerate(LEAVES, 1):
+            lb = bmesh.new()
+            for name in [u for u in used if u in names]:
+                me = evaluated_mesh(objs[name])
+                me.transform(objs[name].matrix_world)
+                lb.from_mesh(me)
+                bpy.data.meshes.remove(me)
+            lme = bpy.data.meshes.new(f"{ROOT}_Door{i:02d}_Collision")
+            lb.to_mesh(lme)
+            lb.free()
+            if lme.vertices:
+                lo_ = objs.new(lme.name, lme)
+                bpy.context.scene.collection.objects.link(lo_)
+                LEAF_COLS[i] = lo_
+        used = [u for u in used if not any(u in l for l in LEAVES)]
+    for name in used:
+        o = objs.get(name)
+        if o is None or o.type != "MESH":
+            continue
+        me = evaluated_mesh(o)
+        me.transform(o.matrix_world)
+        bm.from_mesh(me)
+        bpy.data.meshes.remove(me)
+    cme = bpy.data.meshes.new(COL_NAME)
+    bm.to_mesh(cme)
+    bm.free()
+    cme.materials.clear()
+    if LEAVES and not cme.vertices:            # a door with no fixed frame: only the leaves collide
+        COL_NAME = ""
+        log("auto collision: the door leaves only (no fixed frame)")
+    col_obj = objs.new(COL_NAME or f"{ROOT}_unused", cme)
+    bpy.context.scene.collection.objects.link(col_obj)
+    ratio = float(nif.get("collision_decimate", 1.0))
+    if 0 < ratio < 1:
+        mod = col_obj.modifiers.new("decimate", "DECIMATE")
+        mod.ratio = ratio
+        dg = bpy.context.evaluated_depsgraph_get()
+        simple = bpy.data.meshes.new_from_object(col_obj.evaluated_get(dg))
+        col_obj.modifiers.clear()
+        col_obj.data = simple
+    if COL_NAME:
+        log(f"auto collision {COL_NAME}: {len(col_obj.data.vertices)} verts, {len(col_obj.data.polygons)} faces")
+    else:
+        objs.remove(col_obj)
+else:
+    LEAF_COLS = {}
+
+# ------------------------------------------------------------------ shapes
+FLAGS1 = "SPECULAR | CAST_SHADOWS | OWN_EMIT | ZBUFFER_TEST"
+FLAGS2 = "ZBUFFER_WRITE"
+wanted = {}
+same = {}            # shape -> what it shares with others it can be merged with
+import bmesh
+
+
+def split_part(o, slot, name):
+    """a copy of o holding only the faces that use material slot `slot`"""
+    clash = objs.get(name)
+    if clash is not None:
+        clash.name = name + "_orig"                    # free the name for the export
+    p = o.copy()
+    p.data = o.data.copy()
+    p.name = name
+    bpy.context.scene.collection.objects.link(p)
+    bm = bmesh.new()
+    bm.from_mesh(p.data)
+    drop = [f for f in bm.faces if f.material_index != slot]
+    bmesh.ops.delete(bm, geom=drop, context="FACES")
+    bm.to_mesh(p.data)
+    bm.free()
+    return p
+
+
+def color_image(mat):
+    """the image-texture node feeding the material's colour (or its first image node)"""
+    if mat is None or mat.node_tree is None:
+        return None
+    nodes = mat.node_tree.nodes
+    for n in nodes:
+        if n.type == "BSDF_PRINCIPLED" and n.inputs["Base Color"].is_linked:
+            todo, seen = [n.inputs["Base Color"].links[0].from_node], set()
+            while todo:
+                u = todo.pop(0)
+                if u.name in seen:
+                    continue
+                seen.add(u.name)
+                if u.type == "TEX_IMAGE":
+                    return u
+                todo += [l.from_node for i in u.inputs if i.is_linked for l in i.links]
+    for n in nodes:
+        if n.type == "TEX_IMAGE":
+            return n
+    return None
+
+
+def fix_uvs(o, mat):
+    """keep only the UV map the material's texture uses, with any Mapping-node tiling baked in"""
+    from mathutils import Euler, Vector
+    uvs = o.data.uv_layers
+    img = color_image(mat)
+    if not len(uvs):
+        uvs.new(name="UVMap")              # PyNifly can't export a mesh without one
+        if img is not None:
+            log(f"WARNING {o.name}: no UV map, its texture will be smeared in game (unwrap it in Blender)")
+        else:
+            log(f"{o.name}: no UV map; added an empty one (flat colour, no texture needed)")
+        return
+    want, mapping = None, None
+    if img is not None:
+        if img.projection != "FLAT":
+            log(f"WARNING {o.name}: texture uses {img.projection.lower()} projection, which needs UVs "
+                "to work in game (unwrap it in Blender)")
+        node, sock = None, None
+        if img.inputs["Vector"].is_linked:
+            l = img.inputs["Vector"].links[0]
+            node, sock = l.from_node, l.from_socket
+        if node is not None and node.type == "MAPPING":
+            mapping = node
+            if node.inputs["Vector"].is_linked:
+                l = node.inputs["Vector"].links[0]
+                node, sock = l.from_node, l.from_socket
+            else:
+                node = None
+        if node is not None:
+            if node.type == "UVMAP":
+                want = node.uv_map or None
+            elif node.type == "ATTRIBUTE":
+                want = node.attribute_name or None
+            elif node.type == "TEX_COORD" and sock.name != "UV":
+                log(f"WARNING {o.name}: texture uses '{sock.name}' coordinates, not UVs; it won't "
+                    "look the same in game (unwrap it in Blender)")
+    names = [u.name for u in uvs]
+    if want not in names:
+        want = next((u.name for u in uvs if u.active_render), names[0])
+    if len(names) > 1:
+        for n in names:
+            if n != want:
+                uvs.remove(uvs[n])
+    layer = uvs[want]
+    uvs.active = layer
+    layer.active_render = True
+    msg = f"uv: map '{want}'" + (f" (of {len(names)})" if len(names) > 1 else "")
+    if mapping is not None and not any(i.is_linked for i in mapping.inputs[1:]):
+        loc = mapping.inputs["Location"].default_value if "Location" in mapping.inputs else (0, 0, 0)
+        rot = mapping.inputs["Rotation"].default_value if "Rotation" in mapping.inputs else (0, 0, 0)
+        scl = mapping.inputs["Scale"].default_value
+        M = Matrix.LocRotScale(Vector(loc), Euler(rot), Vector(scl))
+        if mapping.vector_type == "TEXTURE":
+            M = M.inverted()
+        if M != Matrix.Identity(4) and mapping.vector_type in ("POINT", "TEXTURE"):
+            for d in layer.data:
+                v = M @ Vector((d.uv[0], d.uv[1], 0.0))
+                d.uv = (v[0], v[1])
+            parts = []
+            if tuple(round(x, 4) for x in scl[:2]) != (1.0, 1.0):
+                parts.append(f"tiling {tuple(round(x, 3) for x in scl[:2])}")
+            if any(abs(x) > 1e-4 for x in loc[:2]):
+                parts.append(f"offset {tuple(round(x, 3) for x in loc[:2])}")
+            if abs(rot[2]) > 1e-4:
+                parts.append(f"rotation {math.degrees(rot[2]):.0f} deg")
+            msg += ", " + (", ".join(parts) or "mapping") + " baked in"
+    # The game keeps UVs at half precision: far from 0 they snap to coarse steps (at 64-128 the step
+    # is 1/16 of the texture), which shows as stripes. Textures repeat, so moving each face by whole
+    # tiles back near 0 looks the same and keeps full detail.
+    n = len(layer.data)
+    flat = [0.0] * (2 * n)
+    layer.data.foreach_get("uv", flat)
+    if n and max(abs(x) for x in flat) > 8.0:          # below 8 the error is under ~2 texels
+        K = 4                                          # move in 4-tile steps: few seams, small values
+        moved = 0
+        for poly in o.data.polygons:
+            idx = list(poly.loop_indices)
+            du = K * math.floor(sum(flat[2 * i] for i in idx) / len(idx) / K)
+            dv = K * math.floor(sum(flat[2 * i + 1] for i in idx) / len(idx) / K)
+            if du or dv:
+                moved += 1
+                for i in idx:
+                    flat[2 * i] -= du
+                    flat[2 * i + 1] -= dv
+        layer.data.foreach_set("uv", flat)
+        verts = len({(o.data.loops[i].vertex_index, round(flat[2 * i], 4), round(flat[2 * i + 1], 4))
+                     for i in range(n)})
+        msg += f", {moved} faces moved by whole tiles toward 0 (game precision), ~{verts} verts"
+        if verts > 65000:
+            log(f"WARNING {o.name}: about {verts} vertices; a game shape holds at most 65535")
+    us, vs = flat[0::2], flat[1::2]
+    # UV health: a texture stretched into stripes usually means faces with no UV area
+    if n:
+        msg += f", range u {min(us):.2f}..{max(us):.2f} v {min(vs):.2f}..{max(vs):.2f}"
+    zero = 0
+    for poly in o.data.polygons:
+        idx = list(poly.loop_indices)
+        a = 0.0
+        for k in range(1, len(idx) - 1):
+            i0, i1, i2 = idx[0], idx[k], idx[k + 1]
+            a += abs((us[i1] - us[i0]) * (vs[i2] - vs[i0]) - (us[i2] - us[i0]) * (vs[i1] - vs[i0]))
+        if a < 1e-10:
+            zero += 1
+    log(f"{o.name}: {msg}")
+    if img is not None and o.data.polygons and zero / len(o.data.polygons) > 0.05:
+        log(f"WARNING {o.name}: {zero} of {len(o.data.polygons)} faces have no UV area (their texture "
+            "will show as stripes). Unwrap them in Blender: UV Editing tab, select all, U > Smart UV Project")
+
+
+def _glow_settings():
+    """the glow colour: the project's light colour (as the materials stage uses), else white"""
+    rgb = (1.0, 1.0, 1.0)
+    for ob in cfg.get("plugin", {}).get("objects", []):
+        if ob.get("type") == "light" and ob.get("light_colour"):
+            try:
+                _here = next((os.path.dirname(os.path.abspath(a)) for a in sys.argv
+                              if a.lower().endswith("nif_export.py")), "")
+                if _here and _here not in sys.path:
+                    sys.path.insert(0, _here)
+                from plugin import light_colour
+                c = light_colour(ob.get("name", ""), ob["light_colour"])
+                if c[0] >= 0:
+                    rgb = tuple(round(x / 255, 3) for x in c)
+            except Exception as e:
+                log(f"note: glow colour: {e}")
+            break
+    return rgb, 3.0
+
+
+# Powered lights: like vanilla workshop lights, a glowing part is shown only while the light is
+# on. The part keeps its normal look, and a glowing copy sits just over it in a node (GlowOn) that
+# the light's On / Off / UnpoweredOn / UnpoweredOff animations show and hide.
+POWER_GLOW = any(bool(ob.get("powered", True)) for ob in LIGHTS)
+SHAPES, GLOW_DUPS = [], []
+for sh in nif["shapes"]:
+    src = objs.get(sh["object"])
+    if POWER_GLOW and sh.get("glow") and src is not None and src.type == "MESH":
+        d = src.copy()
+        d.data = src.data.copy()
+        d.name = src.name + "_GlowOn"
+        for c in src.users_collection:
+            c.objects.link(d)
+        SHAPES.append(dict(sh, glow=False))
+        SHAPES.append(dict(sh, object=d.name, collision=False))
+        GLOW_DUPS.append(d.name)
+    else:
+        SHAPES.append(sh)
+
+for sh in SHAPES:
+    if sh.get("glow"):                          # its own glowing copy of the material (materials stage)
+        _mp = sh["material"]
+        sh = dict(sh, material=(_mp[:-5] if _mp.lower().endswith(".bgsm") else _mp) + "_glow.bgsm")
+    o = objs.get(sh["object"])
+    if o is None or o.type != "MESH":
+        fail(f"shape object '{sh['object']}' not found in the blend")
+        continue
+    if "material_slot" in sh:
+        slot = int(sh["material_slot"])
+        o = split_part(o, slot, sh.get("name") or f"{sh['object']}_{slot}")
+        if not o.data.polygons:
+            fail(f"{sh['object']} has no faces using material slot {slot}")
+            continue
+        log(f"split {sh['object']} slot {slot} -> {o.name}: {len(o.data.polygons)} faces")
+    src_slot = int(sh.get("material_slot", 0))
+    src_mat = o.material_slots[src_slot].material if src_slot < len(o.material_slots) else None
+    bake_transform(o)
+    fix_uvs(o, src_mat)
+    # Triangulate here, the way Blender's viewport does: PyNifly's own triangulation gets faces
+    # with many corners (n-gons, common in CAD/spline models) wrong, and they come out as spiky fans.
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    big = sum(1 for f in bm.faces if len(f.verts) > 4)
+    bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 3],
+                          quad_method="BEAUTY", ngon_method="BEAUTY")
+    bm.to_mesh(o.data)
+    bm.free()
+    if big:
+        log(f"{o.name}: {big} faces with more than 4 corners triangulated (Blender's way)")
+    # Vertex colours (Maya files often carry some) multiply the texture in game, though Blender's
+    # viewport doesn't show them: drop them unless the shape asks to keep them.
+    cols = o.data.color_attributes
+    if len(cols) and not sh.get("vertex_colors", False):
+        c = cols.active_color or cols[0]
+        try:
+            vals = [0.0] * (4 * len(c.data))
+            c.data.foreach_get("color", vals)
+            avg = sum(vals[i] + vals[i + 1] + vals[i + 2] for i in range(0, len(vals), 4)) / max(1, len(vals) // 4) / 3
+            how = f" (average brightness {avg:.0%}, would have darkened it)" if avg < 0.95 else " (white, harmless)"
+        except Exception:
+            how = ""
+        log(f"{o.name}: removed {len(cols)} vertex colour layer(s){how}")
+        for a in list(cols):
+            cols.remove(a)
+    o.parent = root
+    o.matrix_parent_inverse = Matrix.Identity(4)
+    # One clean material per shape. A material from your own scene (image-texture nodes, several
+    # slots) would make PyNifly write its texture paths into the nif, or split the shape.
+    # Your blend isn't changed (forge never saves it); the export just gets exactly the paths
+    # in the project file.
+    m = bpy.data.materials.new(os.path.splitext(clean(sh["material"]).split("\\")[-1])[0])
+    if len(o.data.materials) > 1 and "material_slot" not in sh:
+        log(f"note: {o.name} had {len(o.data.materials)} materials; exported with one ({m.name})")
+    o.data.materials.clear()
+    o.data.materials.append(m)
+    for poly in o.data.polygons:
+        poly.material_index = 0
+    bgsm = clean(sh["material"])
+    if not bgsm.lower().startswith("materials\\"):
+        bgsm = "Materials\\" + bgsm
+    m["BS_Shader_Block_Name"] = "BSLightingShaderProperty"
+    m["BSLSP_Shader_Name"] = bgsm
+    tex = clean(sh.get("textures", ""))
+    if tex:
+        if not tex.lower().startswith("textures\\"):
+            tex = "textures\\" + tex
+        m["BSShaderTextureSet_Diffuse"] = tex + "_d.dds"
+        m["BSShaderTextureSet_Normal"] = tex + "_n.dds"
+        m["BSShaderTextureSet_Specular"] = tex + "_s.dds"
+    if "alpha_flags" in sh:
+        m["NiAlphaProperty_flags"] = int(sh["alpha_flags"])
+        m["NiAlphaProperty_threshold"] = int(sh.get("alpha_threshold", 128))
+    elif "NiAlphaProperty_flags" in m:
+        del m["NiAlphaProperty_flags"]
+    if have_pyn:
+        m.pyn_shader.Shader_Flags_1 = FLAGS1 if sh.get("cast_shadows", True) else \
+            FLAGS1.replace("CAST_SHADOWS | ", "")
+        m.pyn_shader.Shader_Flags_2 = FLAGS2
+    if sh.get("glow"):
+        # the glow has to be in the nif as well: glow map flag + texture, emissive colour/strength
+        rgb, mult = _glow_settings()
+        try:
+            mult = float(sh.get("glow_strength") or 20.0)
+        except (TypeError, ValueError):
+            mult = 20.0
+        if have_pyn:
+            m.pyn_shader.Shader_Flags_1 = m.pyn_shader.Shader_Flags_1.replace("SPECULAR | ", "") \
+                .replace("CAST_SHADOWS | ", "")
+        if have_pyn:
+            m.pyn_shader.Shader_Flags_2 = FLAGS2 + " | GLOW_MAP"
+        if tex:
+            m["BSShaderTextureSet_Glow"] = tex + "_g.dds"
+            m["BSShaderTextureSet_Diffuse"] = tex + "_glow_d.dds"   # plain light colour (materials stage)
+        bsdf = next((nd for nd in m.node_tree.nodes if nd.type == "BSDF_PRINCIPLED"), None)
+        if bsdf is not None:
+            bsdf.inputs["Emission Color"].default_value = (*rgb, 1.0)
+            bsdf.inputs["Emission Strength"].default_value = mult
+        log(f"{o.name}: glows, colour {tuple(round(c, 2) for c in rgb)} x{mult}"
+            + ("" if sh.get("glow_strength") else " (Glow strength is empty in the Meshes table: default 20)"))
+    wanted[o.name] = (bgsm, sh.get("alpha_flags"))
+    same[o.name] = (bgsm.lower(), sh.get("alpha_flags"), sh.get("alpha_threshold", 128), tex.lower(),
+                    bool(sh.get("cast_shadows", True)), int(o.get("forge_moving", 0)))
+    log(f"shape {o.name:14s} -> {bgsm}" + (f"  alpha {sh['alpha_flags']}" if "alpha_flags" in sh else ""))
+
+# ------------------------------------------------------------------ merge and split
+# The game draws every shape separately, so many small parts using the same material are merged
+# into one shape ([nif] merge = false turns this off). A shape holds at most 65535 vertices:
+# bigger ones are cut into pieces that fit.
+VBUDGET = 60000
+
+
+def vert_keys(me):
+    """the vertices the game will get: one per (position, UV, shading normal) - hard edges and
+    flat shading give a vertex a separate copy for every face direction"""
+    n = len(me.loops)
+    vi = [0] * n
+    me.loops.foreach_get("vertex_index", vi)
+    uv = [0.0] * (2 * n)
+    if me.uv_layers:
+        me.uv_layers[0].data.foreach_get("uv", uv)
+    nr = [0.0] * (3 * n)
+    try:
+        me.corner_normals.foreach_get("vector", nr)        # Blender 4.1+
+    except AttributeError:
+        me.calc_normals_split()
+        me.loops.foreach_get("normal", nr)
+    return [(vi[i], round(uv[2 * i], 4), round(uv[2 * i + 1], 4),
+             round(nr[3 * i], 3), round(nr[3 * i + 1], 3), round(nr[3 * i + 2], 3)) for i in range(n)]
+
+
+def count_verts(o):
+    return len(set(vert_keys(o.data)))
+
+
+def keep_faces(o, keep, name):
+    """a copy of o with only the faces whose index is in `keep`"""
+    p = o.copy()
+    p.data = o.data.copy()
+    p.name = name
+    bpy.context.scene.collection.objects.link(p)
+    bm = bmesh.new()
+    bm.from_mesh(p.data)
+    bm.faces.ensure_lookup_table()
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.index not in keep], context="FACES")
+    bm.to_mesh(p.data)
+    bm.free()
+    return p
+
+
+def unify_uv_name(o):
+    if o.data.uv_layers:
+        o.data.uv_layers[0].name = "UVMap"     # join matches UV maps by name
+
+
+if nif.get("merge", True) and len(wanted) > 1:
+    groups = {}
+    for n in wanted:
+        groups.setdefault(same[n], []).append(n)
+    before = len(wanted)
+    for key, names in groups.items():
+        if len(names) < 2:
+            continue
+        # fill batches up to the vertex budget, then join each batch into its first object
+        batches, cur, cur_v = [], [], 0
+        for n in names:
+            v = count_verts(objs[n])
+            if cur and cur_v + v > VBUDGET:
+                batches.append(cur)
+                cur, cur_v = [], 0
+            cur.append(n)
+            cur_v += v
+        batches.append(cur)
+        for bi, batch in enumerate(batches):
+            if len(batch) < 2:
+                continue
+            obs = [objs[n] for n in batch]
+            for ob in obs:
+                unify_uv_name(ob)
+                if ob.name not in bpy.context.view_layer.objects:
+                    bpy.context.scene.collection.objects.link(ob)
+            target = obs[0]
+            info = wanted[target.name]
+            with bpy.context.temp_override(active_object=target, object=target,
+                                           selected_objects=obs, selected_editable_objects=obs):
+                bpy.ops.object.join()
+            mats = list(target.data.materials)
+            for poly in target.data.polygons:
+                poly.material_index = 0
+            while len(target.data.materials) > 1:
+                target.data.materials.pop(index=len(target.data.materials) - 1)
+            base = os.path.splitext(key[0].split("\\")[-1])[0]
+            target.name = f"{base}_{bi + 1}" if len(batches) > 1 else base
+            for n in batch:
+                wanted.pop(n, None)
+                same.pop(n, None)
+            wanted[target.name] = info
+            same[target.name] = key
+    log(f"merged shapes that share a material: {before} -> {len(wanted)} "
+        "(set merge = false under [nif] to keep them apart)")
+
+for n in list(wanted):
+    o = objs[n]
+    keys = vert_keys(o.data)
+    if len(set(keys)) <= 65000:
+        continue
+    chunk_of, chunk, seen = [], 0, set()
+    for poly in o.data.polygons:
+        k = {keys[i] for i in poly.loop_indices}
+        if seen and len(seen) + len(k - seen) > VBUDGET:
+            chunk += 1
+            seen = set()
+        seen.update(k)
+        chunk_of.append(chunk)
+    log(f"{n}: about {len(set(keys))} vertices, more than a game shape holds: cut into {chunk + 1} pieces")
+    info, key = wanted.pop(n), same.pop(n)
+    for c in range(chunk + 1):
+        keep = {i for i, ci in enumerate(chunk_of) if ci == c}
+        piece = keep_faces(o, keep, f"{n}_part{c + 1}")
+        piece.parent = root
+        piece.matrix_parent_inverse = Matrix.Identity(4)
+        wanted[piece.name] = info
+        same[piece.name] = key
+    objs.remove(o)
+
+# ------------------------------------------------------------------ BSXFlags
+bsx = objs.get("BSXFlags:BSX")
+if bsx is None:
+    bsx = objs.new("BSXFlags:BSX", None)
+    bpy.context.scene.collection.objects.link(bsx)
+bsx.parent = root
+bsx.matrix_world = Matrix.Identity(4)
+if have_pyn:
+    bsx.pyn_bsxflags.value = nif.get("bsx", "HAVOC | ARTICULATED")
+    bsx.pyn_bsxflags.name = "BSX"     # PyNifly names the block from this; blank crashes its DLL
+log("BSXFlags", nif.get("bsx", "HAVOC | ARTICULATED"))
+
+# ------------------------------------------------------------------ collision
+col = None
+if COL_NAME:
+    col = objs.get(COL_NAME)
+    if col is None:
+        fail(f"collision object '{COL_NAME}' not found")
+    else:
+        bake_transform(col)
+        col.parent = None
+        col["pynRigidBody"] = "bhkPhysicsSystem"
+        col["pynCollisionBlockname"] = "bhkNPCollisionObject"
+        col["pynCollisionShapeType"] = nif.get("collision_shape", "compressed_mesh")
+        col["pynCollisionBodyID"] = 0
+        if col.rigid_body is None:
+            if bpy.context.scene.rigidbody_world is None:
+                bpy.ops.rigidbody.world_add()
+            with bpy.context.temp_override(object=col, active_object=col, selected_objects=[col]):
+                bpy.ops.rigidbody.object_add(type="PASSIVE")
+        col.rigid_body.collision_shape = "MESH"
+        for c in list(root.constraints):
+            root.constraints.remove(c)
+        c = root.constraints.new("COPY_TRANSFORMS")
+        c.name = "bhkCollisionConstraint"
+        c.target = col
+        log("collision", col.name, f"{len(col.data.vertices)} verts")
+
+# object bounds (game units) for the plugin stage: statics need them for placement and menu icons
+import json
+pts = [tuple(v.co) for n in wanted for v in objs[n].data.vertices]
+if pts:
+    lo = [math.floor(min(p[i] for p in pts)) for i in range(3)]
+    hi = [math.ceil(max(p[i] for p in pts)) for i in range(3)]
+    bdir = os.path.join(BUILD, "_work")
+    os.makedirs(bdir, exist_ok=True)
+    with open(os.path.join(bdir, "bounds.json"), "w") as f:
+        json.dump({nif["output"].replace("/", "\\").lower(): lo + hi}, f)
+    log("bounds", lo, hi)
+    dims = [max(p[i] for p in pts) - min(p[i] for p in pts) for i in range(3)]
+    log("size in game: " + " x ".join(f"{d / 70:.2f}" for d in dims) + " m (70 game units = 1 m)")
+    if SCALE != 1.0:
+        log("size in your blend before scale: " + " x ".join(f"{d / SCALE:.4g}" for d in dims) + " units")
+    log("to get a width of W meters, set Scale = W x 70 / " + f"{dims[0] / SCALE:.4g}")
+    if DOORS and not 1.5 * 70 <= dims[2] <= 8 * 70 and dims[2] > 0:   # a door you can't walk through
+        sug = 2.1 * 70 / (dims[2] / SCALE)
+        log(f"!! warning: the door is {dims[2] / 70:.2f} m tall; a doorway is about 2.1 m (vanilla doors "
+            f"2.4 m). Set Scale to about {sug:.3g} (Scale is under the Model section) and build again")
+
+import re
+# ------------------------------------------------------------------ furniture markers
+# Where a character sits: empties named Seat (Seat, Seat.001...) in your blend, else seats
+# spread evenly along the model. Facing = which side people sit facing out of:
+# -Y is the side you see in Blender's Front view (numpad 1).
+HEADING = {"-Y": math.pi, "+Y": 0.0, "+X": -math.pi / 2, "-X": math.pi / 2}
+mkey = nif["output"].replace("/", "\\").lower()
+furn = [ob for ob in cfg.get("plugin", {}).get("objects", [])
+        if ob.get("type") in ("furniture", "bed") and str(ob.get("model", "")).replace("/", "\\").lower() == mkey]
+markers = []                                   # (x, y, z, heading) in game units / radians
+is_bed = False
+if furn and pts:
+    fob = furn[0]
+    is_bed = fob.get("type") == "bed"
+    # beds: Facing = the head end (pillow side); default the back, +Y
+    facing = str(fob.get("facing", "+Y" if is_bed else "-Y")).upper()
+    if facing not in HEADING:
+        fail(f"furniture facing '{facing}': use one of {', '.join(HEADING)}")
+        facing = "-Y"
+    head = HEADING[facing]
+    if is_bed:
+        # lying down turns the body 90 degrees from the way the marker faces (seen in game:
+        # heading 0 had a settler lying across a bed whose head end was +Y)
+        head = (head + math.pi / 2) % (2 * math.pi)
+    seat_objs = sorted((o for o in objs if o.type == "EMPTY"
+                        and re.match(r"^(bed|seat)([ ._-]?\d+)?$", o.name, re.I)),
+                       key=lambda o: o.name)
+    if seat_objs:
+        for o in seat_objs:
+            m = shift @ o.matrix_world
+            p = m.translation
+            markers.append((p.x, p.y, lo[2] if abs(p.z - lo[2]) < 0.05 * (hi[2] - lo[2]) else p.z,
+                            (head + m.to_euler().z) % (2 * math.pi)))
+        log(f"furniture: {len(markers)} {'sleeper' if is_bed else 'seat'}(s) from your empties, "
+            f"{'head end' if is_bed else 'facing'} {facing}")
+    else:
+        n = max(1, int(fob.get("seats", 1) or 1))
+        along = 0 if facing in ("-Y", "+Y") else 1          # seats side by side across the front
+        other = 1 - along
+        cx = [(lo[i] + hi[i]) / 2 for i in range(3)]
+        for i in range(n):
+            p = list(cx)
+            p[along] = lo[along] + (i + 0.5) * (hi[along] - lo[along]) / n
+            markers.append((p[0], p[1], float(lo[2]), head))
+        if is_bed:
+            log(f"bed: {n} sleeper(s) side by side along {'XY'[along]}, head end {facing} "
+                "(add empties named Bed in Blender to place them yourself)")
+        else:
+            log(f"furniture: {n} seat(s) spread along {'XY'[along]}, facing {facing} "
+                "(add empties named Seat in Blender to place them yourself)")
+    for i, (x, y, z, h) in enumerate(markers):
+        log(f"  seat {i}: at {x:.1f}, {y:.1f}, {z:.1f}, heading {math.degrees(h):.0f} deg")
+    if len(markers) > 22:
+        fail(f"furniture: {len(markers)} seats; the game allows at most 22")
+    bdir = os.path.join(BUILD, "_work")
+    os.makedirs(bdir, exist_ok=True)
+    with open(os.path.join(bdir, "markers.json"), "w") as f:
+        json.dump({mkey: [[round(v, 3) for v in mk] for mk in markers],
+                   "_auto": [mkey] if not seat_objs else []}, f)
+elif furn:
+    fail("furniture: nothing to put seats on")
+marker_objs = []
+for o in [o for o in objs if o.name.startswith("BSFurnitureMarkerNode")]:
+    objs.remove(o)                             # old ones (e.g. imported from a nif) don't go along
+for i, (x, y, z, h) in enumerate(markers):
+    fm = objs.new("BSFurnitureMarkerNode", None)
+    bpy.context.scene.collection.objects.link(fm)
+    fm.empty_display_type = "SINGLE_ARROW"
+    fm.location = (x, y, z)
+    fm.rotation_euler = (0.0, 0.0, h)
+    if have_pyn and hasattr(fm, "pyn_furniture"):
+        fm.pyn_furniture.animation_type = "SLEEP" if is_bed else "SIT"
+        fm.pyn_furniture.entry_points = "LEFT|RIGHT" if is_bed else "FRONT"
+    fm["AnimationType"] = "SLEEP" if is_bed else "SIT"     # older PyNifly versions read these
+    fm["EntryPoints"] = "LEFT|RIGHT" if is_bed else "FRONT"
+    marker_objs.append(fm)
+
+if errors:
+    sys.exit(f"[nif] FAILED during setup ({len(errors)} problem(s))")
+# every part must now sit exactly at the root: no leftover rotation/scale from old parents
+for n in list(wanted) + ([col.name] if col else []):
+    mw = objs[n].matrix_world
+    off = max(abs(mw[i][j] - (1.0 if i == j else 0.0)) for i in range(4) for j in range(4))
+    if off > 1e-4:
+        fail(f"{n} still has a transform after setup (off by {off:.3g}); please report this")
+if errors:
+    sys.exit(f"[nif] FAILED during setup ({len(errors)} problem(s))")
+
+if DRY:
+    log("dry run: setup OK, nothing exported")
+    sys.exit(0)
+
+# ------------------------------------------------------------------ export
+os.makedirs(os.path.dirname(OUT), exist_ok=True)
+for o in bpy.context.view_layer.objects:
+    o.select_set(False)
+# Plain, unique shape names: PyNifly changes names with dots in them ("Cube.012"), and the check
+# below finds the shapes again by name.
+import re
+renamed = {}
+for n in list(wanted):
+    clean_name = re.sub(r"[^A-Za-z0-9_]+", "_", n).strip("_") or "shape"
+    cand, i = clean_name, 2
+    while cand in renamed.values() or (cand != n and objs.get(cand) is not None):
+        cand, i = f"{clean_name}_{i}", i + 1
+    renamed[n] = cand
+for n, new in renamed.items():
+    if new != n:
+        objs[n].name = new
+        wanted[new] = wanted.pop(n)
+# ------------------------------------------------------------------ light position
+# the game puts a light record's light at a node named AttachLight in its mesh: an empty named
+# Light in your blend, else just under a ceiling light / near the top of a floor or table lamp
+light_objs = []
+for o in [o for o in objs if o.name.startswith("AttachLight")]:
+    objs.remove(o)
+if LIGHTS and pts:
+    le = [o for o in objs if o.type == "EMPTY" and re.match(r"^light([ ._-]?\d+)?$", o.name, re.I)]
+    if le:
+        lp = (shift @ le[0].matrix_world).translation
+        where = "from your Light empty"
+    else:
+        cx, cy = (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2
+        lp = (cx, cy, lo[2] - 2) if MOUNT == "ceiling" else (cx, cy, hi[2] - 0.15 * (hi[2] - lo[2]))
+        where = "under the fixture" if MOUNT == "ceiling" else "near the top"
+    al = objs.new("AttachLight", None)
+    bpy.context.scene.collection.objects.link(al)
+    al.location = tuple(lp)
+    light_objs.append(al)
+    log(f"light: at {lp[0]:.1f}, {lp[1]:.1f}, {lp[2]:.1f} ({where}; add an empty named Light to place it)")
+
+anim_objs = []
+if GLOW_DUPS:
+    glowing = [n for n in wanted if str(wanted[n][0]).lower().endswith("_glow.bgsm")]
+    if glowing:
+        import json
+        gnode = objs.new("GlowOn", None)
+        bpy.context.scene.collection.objects.link(gnode)
+        gnode.parent = root
+        gnode.matrix_world = root.matrix_world.copy()
+        for n in glowing:
+            o = objs[n]
+            mw = o.matrix_world.copy()
+            o.parent = gnode
+            o.matrix_world = mw
+            # just over the plain part, so the two don't flicker through each other
+            me = o.data
+            size = max(o.dimensions) or 1.0
+            push = 0.002 * size / max(max(o.scale), 1e-6)
+            for v in me.vertices:
+                v.co = v.co + v.normal * push
+        for seq in ("On", "Off", "UnpoweredOn", "UnpoweredOff"):
+            act = bpy.data.actions.new(seq)
+            act["pynController"] = "NiControllerSequence"
+            act.use_fake_user = True
+            act.use_frame_range = True
+            act.frame_start, act.frame_end = 1, 2
+            for mk, fr in (("start", 1), ("end", 2)):
+                act.pose_markers.new(mk).frame = fr
+            if not gnode.animation_data:
+                gnode.animation_data_create()
+            gnode.animation_data.action = act
+            gnode.hide_viewport = seq != "On"
+            gnode.keyframe_insert("hide_viewport", frame=1)
+            gnode.keyframe_insert("hide_viewport", frame=1.8)
+            for lay in act.layers:
+                for st in lay.strips:
+                    for cb in st.channelbags:
+                        for fc in cb.fcurves:
+                            for kp in fc.keyframe_points:
+                                kp.interpolation = "CONSTANT"
+            sl = json.loads(gnode.get("pynActionSlots", "{}"))
+            sl[seq] = gnode.animation_data.action_slot.name_display
+            gnode["pynActionSlots"] = json.dumps(sl)
+        gnode.animation_data.action = bpy.data.actions["On"]     # rest state: visible
+        gnode.hide_viewport = False
+        bg = objs.new("BSBehaviorGraphExtraData:BGED", None)
+        bpy.context.scene.collection.objects.link(bg)
+        bg.parent = root
+        if have_pyn:
+            bg.pyn_bsbehavior.name = "BGED"
+            bg.pyn_bsbehavior.value = "GenericBehaviors\\WorkshopNoTransitions\\WorkshopNoTransitions.hkx"
+            if "ANIMATED" not in bsx.pyn_bsxflags.value:
+                bsx.pyn_bsxflags.value = "ANIMATED | " + bsx.pyn_bsxflags.value
+        anim_objs = [gnode, bg]
+        log(f"powered glow: {', '.join(glowing)} lights up only while the light is on "
+            "(On/Off/UnpoweredOn/UnpoweredOff animations, as vanilla workshop lights; BSXFlags + ANIMATED)")
+
+# ------------------------------------------------------------------ switch animations
+# As the vanilla switch box (PowerSwitchbox01.nif): behaviour graph Workshop.hkx and 12 named
+# animations. The moving part sits in a node, SwitchPivot, turned by Switch angle around X when
+# off. Text keys play the vanilla switch sounds at SoundNode and tell the graph when it's done.
+SEQ_NAMES = []
+if SWITCHES and not errors:
+    import json
+    mov = [n for n in wanted if objs[n].get("forge_moving")]
+    if not mov:
+        fail("switch: the moving part isn't among the Meshes (add it to the Meshes table)")
+    else:
+        mv = [objs[n].matrix_world @ v.co for n in mov for v in objs[n].data.vertices]
+        piv = tuple((min(v[i] for v in mv) + max(v[i] for v in mv)) / 2 for i in range(3))
+        try:
+            ang = math.radians(float(SWITCHES[0].get("switch_angle") or 30))
+        except (TypeError, ValueError):
+            fail(f"switch angle '{SWITCHES[0].get('switch_angle')}' isn't a number")
+            ang = math.radians(30)
+        pnode = objs.new("SwitchPivot", None)
+        bpy.context.scene.collection.objects.link(pnode)
+        pnode.parent = root
+        pnode.location = piv
+        pnode.rotation_mode = "XYZ"
+        bpy.context.view_layer.update()
+        for n in mov:                           # the part's own transform stays identity: its vertices
+            o = objs[n]                         # move so the pivot is its origin
+            o.data.transform(Matrix.Translation(tuple(-c for c in piv)) @ o.matrix_world)
+            o.parent = pnode
+            o.matrix_parent_inverse = Matrix.Identity(4)
+            o.matrix_basis = Matrix.Identity(4)
+        snode = objs.new("SoundNode", None)
+        bpy.context.scene.collection.objects.link(snode)
+        snode.parent = root
+        snode.location = piv
+        ON, OFF = 0.0, ang
+        MOVE, DONE = 7, 10                      # frames (30 a second): flips in 0.2 s
+        SEQS = {   # name: (rotation keys [(frame, angle)], markers [(name, frame)], last frame)
+            "On": ([(1, ON), (3, ON)], [], 3),
+            "Off": ([(1, OFF), (3, OFF)], [], 3),
+            "UnpoweredOn": ([(1, ON), (3, ON)], [], 3),
+            "UnpoweredOff": ([(1, OFF), (3, OFF)], [], 3),
+        }
+        for pre in ("", "Unpowered"):
+            SEQS[pre + "TurningOff"] = ([(1, ON), (MOVE, OFF), (DONE, OFF)],
+                                        [("SoundPlayAt.OBJSwitchPowerAOff.SoundNode", 1), ("IsOff", MOVE),
+                                         ("TransitionComplete", DONE)], DONE)
+            SEQS[pre + "TurningOn"] = ([(1, OFF), (MOVE, ON), (DONE, ON)],
+                                       [("SoundPlayAt.OBJSwitchPowerAOn.SoundNode", 1), ("IsOn", MOVE),
+                                        ("TransitionComplete", DONE)], DONE)
+        for st in ("On", "Off"):
+            for pw in ("PoweringUp", "PoweringDown"):
+                a = ON if st == "On" else OFF
+                SEQS[pw + st] = ([(1, a), (8, a)], [("TransitionComplete", 8)], 8)
+        pnode.animation_data_create()
+        slots = {}
+        for seq, (keys, marks, last) in SEQS.items():
+            act = bpy.data.actions.new(seq)
+            act["pynController"] = "NiControllerSequence"
+            act.use_fake_user = True
+            act.use_frame_range = True
+            act.frame_start, act.frame_end = 1, last
+            act.pose_markers.new("start").frame = 1
+            for mk, fr in marks:
+                act.pose_markers.new(mk).frame = fr
+            act.pose_markers.new("end").frame = last
+            pnode.animation_data.action = act
+            for fr, a in keys:
+                pnode.rotation_euler = (a, 0.0, 0.0)
+                pnode.location = piv
+                pnode.keyframe_insert("rotation_euler", frame=fr)
+                pnode.keyframe_insert("location", frame=fr)
+            slots[seq] = pnode.animation_data.action_slot.name_display
+            SEQ_NAMES.append(seq)
+        pnode["pynActionSlots"] = json.dumps(slots)
+        pnode.animation_data.action = bpy.data.actions["On"]
+        pnode.rotation_euler = (ON, 0.0, 0.0)
+        bpy.context.scene.frame_set(1)
+        bpy.context.view_layer.update()
+        bg = objs.new("BSBehaviorGraphExtraData:BGED", None)
+        bpy.context.scene.collection.objects.link(bg)
+        bg.parent = root
+        if have_pyn:
+            bg.pyn_bsbehavior.name = "BGED"
+            bg.pyn_bsbehavior.value = "GenericBehaviors\\Workshop\\Workshop.hkx"
+            if "ANIMATED" not in bsx.pyn_bsxflags.value:
+                bsx.pyn_bsxflags.value = "ANIMATED | " + bsx.pyn_bsxflags.value
+        # where wires attach (as the vanilla box: near the top, close to the wall) and how it sits on walls
+        top = max(p[2] for p in pts)
+        cps = []
+        for nm, loc in (("P-WS-Snap", (0.0, lo[1] * 0.2, top - 0.12 * (top - lo[2]))),
+                        ("P-WS-Autoplace", (0.0, 0.0, 0.0))):
+            cp = objs.new("BSConnectPointParents::" + nm, None)
+            bpy.context.scene.collection.objects.link(cp)
+            cp.parent = None                 # parent "" = the root, as vanilla (a parent named
+                                             # "<root>:ROOT" is a node the game can't find: no snapping)
+            cp.location = loc
+            cp["pynEditorMarker"] = False
+            cps.append(cp)
+        anim_objs += [pnode, snode, bg] + cps
+        log(f"switch: {', '.join(mov)} turns {math.degrees(ang):.0f} deg around X at "
+            f"{piv[0]:.1f}, {piv[1]:.1f}, {piv[2]:.1f} when off; {len(SEQS)} animations as the vanilla "
+            "switch box (Workshop.hkx); wires attach at the top")
+
+# ------------------------------------------------------------------ door animations
+DOOR_REST = {}                                 # node name -> its rest location, for the check
+
+
+def door_node(i, shp, piv):
+    """node Door0i at piv holding the shapes shp (identity transforms in it: the vertices move)"""
+    node = objs.new(f"Door{i:02d}", None)
+    bpy.context.scene.collection.objects.link(node)
+    node.parent = root
+    node.location = piv
+    node.rotation_mode = "XYZ"
+    for n in shp:
+        o = objs[n]
+        o.data.transform(Matrix.Translation(tuple(-c for c in piv)) @ o.matrix_world)
+        o.parent = node
+        o.matrix_parent_inverse = Matrix.Identity(4)
+        o.matrix_basis = Matrix.Identity(4)
+    DOOR_REST[node.name] = piv
+    node.animation_data_create()
+    return node
+
+
+def _fcurves(act, slot):
+    """the F-curves of one slot of an action (Blender 4.4+ layered actions, or the older kind)"""
+    try:
+        return [fc for l_ in act.layers for st in l_.strips for cb in st.channelbags
+                if cb.slot == slot for fc in cb.fcurves]
+    except AttributeError:
+        return list(act.fcurves)
+
+
+def door_keys(node, opening, nframes, closing=None, nclose=None):
+    """Open (the keys in `opening`: [(frame, loc, rot)]) and Close (`closing`, or Open backwards) on
+    the node, in actions shared by all the door nodes, each node its own slot. Rest pose: closed."""
+    import json
+    slots = {}
+    if closing is None:
+        closing, nclose = [(nframes + 1 - f, loc, rot) for f, loc, rot in opening], nframes
+    for seq, keys, nf in (("Open", opening, nframes), ("Close", closing, nclose or nframes)):
+        act = bpy.data.actions.get(seq)
+        if act is None:
+            act = bpy.data.actions.new(seq)
+            act["pynController"] = "NiControllerSequence"
+            act.use_fake_user = True
+            act.use_frame_range = True
+            act.frame_start, act.frame_end = 1, nf
+            act.pose_markers.new("start").frame = 1
+            act.pose_markers.new("end").frame = nf
+        node.animation_data.action = act
+        mine = next((sl for sl in act.slots if sl.name_display == node.name), None)
+        if mine is None:
+            mine = act.slots.new(id_type="OBJECT", name=node.name)
+        node.animation_data.action_slot = mine
+        for fr, loc, rot in sorted(keys, key=lambda k: k[0]):
+            node.location, node.rotation_euler = loc, rot
+            node.keyframe_insert("location", frame=fr)
+            node.keyframe_insert("rotation_euler", frame=fr)
+        slots[seq] = node.animation_data.action_slot.name_display
+        if len(keys) > 2:                       # many keys along a path: straight between them
+            for fc in _fcurves(act, node.animation_data.action_slot):
+                for kp in fc.keyframe_points:
+                    kp.interpolation = "LINEAR"
+    node["pynActionSlots"] = json.dumps(slots)
+    node.animation_data.action = bpy.data.actions["Open"]     # frame 1 of Open = closed: rest pose
+    node.animation_data.action_slot = next(sl for sl in bpy.data.actions["Open"].slots
+                                           if sl.name_display == node.name)
+    node.location, node.rotation_euler = DOOR_REST[node.name], (0.0, 0.0, 0.0)
+    anim_objs.append(node)
+
+
+def door_collision(lc, node, piv, baked=False):
+    """the collision lc, in the node's space, following the node (as vanilla door collisions)"""
+    if not baked:
+        bake_transform(lc)
+    lc.data.transform(Matrix.Translation(tuple(-c for c in piv)))
+    lc.matrix_world = Matrix.Translation(piv)
+    lc["pynRigidBody"] = "bhkPhysicsSystem"
+    lc["pynCollisionBlockname"] = "bhkNPCollisionObject"
+    lc["pynCollisionShapeType"] = "compressed_mesh"
+    lc["pynCollisionBodyID"] = 0
+    if lc.rigid_body is None:
+        if bpy.context.scene.rigidbody_world is None:
+            bpy.ops.rigidbody.world_add()
+        with bpy.context.temp_override(object=lc, active_object=lc, selected_objects=[lc]):
+            bpy.ops.rigidbody.object_add(type="PASSIVE")
+    # as the vanilla door's (Workshop_MetalMeshDoorSm01): a keyframed body (moved by the animation)
+    # on the animated-static layer (2), its collision object synced to the node each update. A
+    # plain static body there left the door's collision behind and the door didn't open in game.
+    lc.rigid_body.type = "ACTIVE"
+    lc.rigid_body.collision_shape = "MESH"
+    lc.rigid_body.kinematic = True
+    try:
+        lc.pyn_fo4phys.filter_hex = "2"
+        lc.pyn_fo4phys.material_hex = "00ff003f003fcd3e01024c3deeff7f7f"
+        lc.pyn_collisionobj.flags = "SYNC_ON_UPDATE"
+    except AttributeError:
+        fail("this PyNifly can't set a door's collision as animated (update PyNifly)")
+    c = lc.constraints.new("COPY_TRANSFORMS")
+    c.name = "bhkCollisionConstraint"
+    c.target = node
+
+
+def by_height(o, z0, h, n):
+    """face indices of o per horizontal band of height h from z0 (n bands), by face centre"""
+    bands = [set() for _ in range(n)]
+    mw = o.matrix_world
+    for poly in o.data.polygons:
+        cz = (mw @ poly.center).z
+        bands[min(n - 1, max(0, int((cz - z0) / h)))].add(poly.index)
+    return bands
+
+
+if DOORS and LEAVES and not errors:
+    dob = DOORS[0]
+    motion = str(dob.get("door_motion", "swing") or "swing").lower()
+    if motion not in ("swing", "slide", "lift", "garage", "animated"):
+        fail(f"door motion '{motion}': use swing, slide, lift, garage or animated")
+        motion = "swing"
+    try:
+        ang = math.radians(float(dob.get("open_angle") or 90))
+    except (TypeError, ValueError):
+        fail(f"open angle '{dob.get('open_angle')}' isn't a number")
+        ang = math.radians(90)
+    hinge1 = str(dob.get("hinge", "left") or "left").lower()
+    OPEN_F = 25                                # frames (30 a second): opens in 0.8 s
+    new_cols = []
+    if motion == "garage":
+        # As the vanilla garage door (DoorGarageDeco01.nif): horizontal panels that roll up, round a
+        # curved track at the top of the opening and slide back flat under the ceiling, into the
+        # building (+Y: away from you in Blender's Front view). Each panel: its own node, keyed along
+        # the track; its collision moves with it.
+        OPEN_F = 41                            # 1.3 s, as vanilla
+        if len(LEAVES) == 1:                   # one part: cut it into panels
+            shp = [n for n in wanted if objs[n].get("forge_moving") == 1]
+            vv = [objs[n].matrix_world @ v.co for n in shp for v in objs[n].data.vertices]
+            if not vv:
+                fail("garage door: the door has no shapes in the Meshes table")
+                shp = []
+        else:
+            shp = []
+        panels = []                            # [(shape names, collision or None)], bottom first
+        if shp:
+            z0, z1 = min(v.z for v in vv), max(v.z for v in vv)
+            try:
+                npan = int(dob.get("panels") or 0)
+            except (TypeError, ValueError):
+                fail(f"garage door: panels '{dob.get('panels')}' isn't a whole number")
+                npan = 0
+            if npan <= 0:                      # vanilla panels are 48 units (0.7 m) tall
+                npan = max(2, round((z1 - z0) / 48))
+            ph = (z1 - z0) / npan
+            panels = [([], None) for _ in range(npan)]
+            for n in shp:
+                o = objs[n]
+                info, key = wanted.pop(n), same.pop(n, None)
+                for k, keep in enumerate(by_height(o, z0, ph, npan)):
+                    if not keep:
+                        continue
+                    piece = keep_faces(o, keep, f"{n}_panel{k + 1}")
+                    piece.parent = root
+                    piece.matrix_parent_inverse = Matrix.Identity(4)
+                    piece["forge_moving"] = k + 1
+                    wanted[piece.name] = info
+                    if key is not None:
+                        same[piece.name] = key
+                    panels[k][0].append(piece.name)
+                objs.remove(o)
+            lc = LEAF_COLS.pop(1, None)
+            if lc is not None:
+                bake_transform(lc)
+                lc.name = f"{ROOT}_DoorWhole_Collision"
+                for k, keep in enumerate(by_height(lc, z0, ph, npan)):
+                    if keep and panels[k][0]:
+                        pc = keep_faces(lc, keep, f"{ROOT}_Door{k + 1:02d}_Collision")
+                        panels[k] = (panels[k][0], pc)
+                        LEAF_COLS[k + 1] = pc
+                objs.remove(lc)
+            panels = [p for p in panels if p[0]]
+            log(f"garage door: cut into {len(panels)} panels of {ph / 70:.2f} m"
+                + ("" if dob.get("panels") else " (set Panels to change)"))
+        elif len(LEAVES) > 1:                  # the panels named: Moving part with ';' between them
+            for i in range(1, len(LEAVES) + 1):
+                ps = [n for n in wanted if objs[n].get("forge_moving") == i]
+                if not ps:
+                    fail(f"garage door panel {i} ({', '.join(sorted(LEAVES[i - 1]))}) has no shapes")
+                    continue
+                panels.append((ps, LEAF_COLS.get(i)))
+            panels.sort(key=lambda p: min((objs[n].matrix_world @ v.co).z
+                                          for n in p[0] for v in objs[n].data.vertices))
+            LEAF_COLS = {i: p[1] for i, p in enumerate(panels, 1) if p[1] is not None}
+        if panels:
+            allv = [objs[n].matrix_world @ v.co for p in panels for n in p[0] for v in objs[n].data.vertices]
+            H = max(v.z for v in allv)                         # top of the opening: the track bends here
+            Z0 = min(v.z for v in allv)
+            YC = (min(v.y for v in allv) + max(v.y for v in allv)) / 2
+            XC = (min(v.x for v in allv) + max(v.x for v in allv)) / 2
+            pan_h = (H - Z0) / len(panels)
+            R = pan_h                                          # the track's bend, as vanilla
+            TRAVEL = H - Z0                                    # the bottom edge rises to the top
+
+            def track(s):
+                """(y, z) of the point at distance s along the track (s = z up the opening)"""
+                if s <= H:
+                    return YC, s
+                q, arc = s - H, math.pi / 2 * R
+                if q <= arc:
+                    f = q / R
+                    return YC + R * (1 - math.cos(f)), H + R * math.sin(f)
+                return YC + R + (q - arc), H + R
+
+            def chord_end(sb, h):
+                """the s whose point is h away from the point at sb (the panel's top edge)"""
+                yb, zb = track(sb)
+                a_, b_ = sb, sb + 2 * h
+                for _ in range(40):
+                    m_ = (a_ + b_) / 2
+                    ym, zm = track(m_)
+                    if math.hypot(ym - yb, zm - zb) < h:
+                        a_ = m_
+                    else:
+                        b_ = m_
+                return (a_ + b_) / 2
+
+            for i, (ps, pc) in enumerate(panels, 1):
+                pv = [objs[n].matrix_world @ v.co for n in ps for v in objs[n].data.vertices]
+                b0, t0 = min(v.z for v in pv), max(v.z for v in pv)
+                h = max(t0 - b0, 1.0)
+                piv = (XC, YC, b0)
+                node = door_node(i, ps, piv)
+                keys = []
+                for fr in range(1, OPEN_F + 1, 2):
+                    u = (fr - 1) / (OPEN_F - 1)
+                    u = u * u * (3 - 2 * u)                    # eases in and out
+                    sb = b0 + u * TRAVEL
+                    yb, zb = track(sb)
+                    yt, zt = track(chord_end(sb, h))
+                    keys.append((fr, (XC, yb, zb), (-math.atan2(yt - yb, zt - zb), 0.0, 0.0)))
+                door_keys(node, keys, OPEN_F)
+                if pc is not None:
+                    door_collision(pc, node, piv, baked=True)
+                    new_cols.append(pc)
+                log(f"garage door panel {i} ({len(ps)} shape(s), {b0 / 70:.2f}-{t0 / 70:.2f} m up): rolls "
+                    "up and back along the track" + ("; its collision moves with it" if pc else "; no collision"))
+            log(f"garage door: the track bends at the top of the opening ({H / 70:.2f} m) and runs back "
+                f"{(TRAVEL - pan_h) / 70:.2f} m under the ceiling, {(H + R) / 70:.2f} m up")
+    if motion == "animated" and ANIM is not None:
+        # the blend's own animation: each moving part its own node, keyed at every game frame with
+        # where the animation puts it (in the nif's space: scaled and moved as the model)
+        sh_inv = shift.inverted()
+        for i, names in enumerate(LEAVES, 1):
+            n0 = next(iter(names))
+            shp = [n for n in wanted if objs[n].get("forge_moving") == i]
+            if not shp:
+                fail(f"door part {n0} has no shapes in the Meshes table")
+                continue
+            pv = [objs[n].matrix_world @ v.co for n in shp for v in objs[n].data.vertices]
+            piv = tuple((min(v[k] for v in pv) + max(v[k] for v in pv)) / 2 for k in range(3))
+            node = door_node(i, shp, piv)
+            base = ANIM["rest"][n0].inverted() @ sh_inv @ Matrix.Translation(piv)
+
+            def keys_of(samples):
+                out, prev = [], None
+                for k, sm in enumerate(samples, 1):
+                    w = shift @ sm[n0] @ base
+                    e = w.to_euler("XYZ", prev) if prev is not None else w.to_euler("XYZ")
+                    prev = e
+                    out.append((k, tuple(w.translation), tuple(e)))
+                return out
+
+            op = keys_of(ANIM["open"])
+            cl = keys_of(ANIM["close"]) if ANIM["close"] else None
+            door_keys(node, op, len(op), cl, len(cl) if cl else None)
+            lc = LEAF_COLS.get(i)
+            if lc is not None:
+                door_collision(lc, node, piv)
+                new_cols.append(lc)
+            log(f"door part {i} ({n0}): moves as in the blend's animation"
+                + ("; its collision moves with it" if lc is not None else "; no collision"))
+    for i, names in enumerate(LEAVES if motion not in ("garage", "animated") else [], 1):
+        shp = [n for n in wanted if objs[n].get("forge_moving") == i]
+        if not shp:
+            fail(f"door leaf {i} ({', '.join(sorted(names))}) has no shapes in the Meshes table")
+            continue
+        vv = [objs[n].matrix_world @ v.co for n in shp for v in objs[n].data.vertices]
+        x0, x1 = min(v.x for v in vv), max(v.x for v in vv)
+        y0, y1 = min(v.y for v in vv), max(v.y for v in vv)
+        z0, z1 = min(v.z for v in vv), max(v.z for v in vv)
+        # which side: a single leaf as set (Hinge), several: each on its own outer side
+        left = (hinge1 != "right") if len(LEAVES) == 1 else ((x0 + x1) / 2 <= 0)
+        if motion == "swing":
+            piv = (x0 if left else x1, (y0 + y1) / 2, z0)
+            open_rot, open_loc = (0.0, 0.0, ang if left else -ang), (0.0, 0.0, 0.0)
+            how = f"swings {math.degrees(ang):.0f} deg on its {'left' if left else 'right'} edge"
+        elif motion == "slide":
+            piv = ((x0 + x1) / 2, (y0 + y1) / 2, z0)
+            open_rot, open_loc = (0.0, 0.0, 0.0), (-(x1 - x0) if left else (x1 - x0), 0.0, 0.0)
+            how = f"slides {(x1 - x0) / 70:.2f} m to the {'left' if left else 'right'}"
+        else:
+            piv = ((x0 + x1) / 2, (y0 + y1) / 2, z0)
+            open_rot, open_loc = (0.0, 0.0, 0.0), (0.0, 0.0, 0.95 * (z1 - z0))
+            how = f"lifts {0.95 * (z1 - z0) / 70:.2f} m"
+        node = door_node(i, shp, piv)
+        opened = tuple(piv[k] + open_loc[k] for k in range(3))
+        door_keys(node, [(1, piv, (0.0, 0.0, 0.0)), (OPEN_F, opened, open_rot)], OPEN_F)
+        lc = LEAF_COLS.get(i)
+        if lc is not None:
+            door_collision(lc, node, piv)
+            new_cols.append(lc)
+        log(f"door leaf {i} ({', '.join(shp)}): {how}; Open / Close animations"
+            + ("; its collision moves with it" if lc is not None else "; no collision"))
+    bpy.context.scene.frame_set(1)
+    bpy.context.view_layer.update()
+    # workshop snapping as the vanilla door: P-Door-Dif on the hinge-side edge, P-WS-Rotation centre
+    if pts:
+        mid = (lo[2] + hi[2]) / 2
+        cps = [("P-WS-Rotation", (0.0, 0.0, mid), math.pi / 2)]
+        _wide = motion == "garage" or (motion == "animated" and _garage)
+        try:                                    # for the plugin: a wide one gets garage door sounds
+            import json as _json
+            os.makedirs(os.path.join(BUILD, "_work"), exist_ok=True)
+            with open(os.path.join(BUILD, "_work", "forge_door.json"), "w") as _f:
+                _json.dump({"garage": bool(_wide)}, _f)
+        except OSError:
+            pass
+        if not _wide:                           # a garage door doesn't fit a door frame
+            # exactly where vanilla doors have it (Workshop_MetalMeshDoorSm01: 96 x 168, its hinge
+            # edge at x -48, 4 units in front of the door's middle, half way up), so it snaps into
+            # vanilla doorways the same way: bottom on the floor, centred in the opening
+            cps.insert(0, ("P-Door-Dif", (-48.0, -4.04, 84.0), math.pi / 2))
+            if hi[0] - lo[0] > 98:
+                log(f"!! warning: the door is {(hi[0] - lo[0]) / 70:.2f} m wide; vanilla doorways take "
+                    "1.37 m (96 units): it will stick out of the frame. Lower Door height, or make it narrower")
+        # vanilla doors and doorways (PaintedWoodDoor01, JunkWallDoor01A, ShackWallOuterCap01Door01)
+        # hang every snapping point on a node named WorkshopConnectPoints at the origin; only the
+        # P-WS-* helper points hang on the root (parent "")
+        wcp = objs.new("WorkshopConnectPoints", None)
+        bpy.context.scene.collection.objects.link(wcp)
+        wcp.parent = root
+        wcp.matrix_parent_inverse = Matrix.Identity(4)
+        wcp.matrix_basis = Matrix.Identity(4)
+        anim_objs.append(wcp)
+        for nm, loc, rz in cps:
+            cp = objs.new("BSConnectPointParents::" + nm, None)
+            bpy.context.scene.collection.objects.link(cp)
+            # parent "" = the root, as vanilla (a parent named "<root>:ROOT" is a node the game
+            # can't find); snapping points on WorkshopConnectPoints
+            cp.parent = None if nm.startswith("P-WS-") else wcp
+            cp.matrix_parent_inverse = Matrix.Identity(4)
+            cp.location = loc
+            cp.rotation_euler = (0.0, 0.0, rz)
+            cp["pynEditorMarker"] = False
+            anim_objs.append(cp)
+    if have_pyn:
+        for fl in ("ANIMATED", "COMPLEX"):
+            if fl not in bsx.pyn_bsxflags.value:
+                bsx.pyn_bsxflags.value = fl + " | " + bsx.pyn_bsxflags.value
+    anim_objs += new_cols
+    SEQ_NAMES += ["Open", "Close"]
+
+BSX_WANT = bsx.pyn_bsxflags.value if have_pyn else nif.get("bsx", "HAVOC | ARTICULATED")
+export = [root, bsx] + [objs[n] for n in wanted] + ([col] if col else []) + marker_objs + light_objs + anim_objs
+# Everything exported goes straight into the scene, visible: PyNifly skips hidden objects, and
+# parts of your model can sit in hidden or excluded collections (your blend isn't changed).
+for o in export:
+    for c in list(o.users_collection):
+        c.objects.unlink(o)
+    bpy.context.scene.collection.objects.link(o)
+    o.hide_viewport = False
+    o.hide_set(False)
+    o.select_set(True)
+bpy.context.view_layer.objects.active = root
+log("exporting", OUT)
+if os.path.isfile(OUT):
+    os.remove(OUT)                     # so a stale file can't pass for a fresh export
+try:
+    res = bpy.ops.export_scene.pynifly(filepath=OUT, target_game="FO4", check_existing=False)
+except RuntimeError as e:
+    sys.exit(f"[nif] !! export failed: {e}")
+# PyNifly can return an empty result even when it worked: judge by the file it wrote
+if not os.path.isfile(OUT) or os.path.getsize(OUT) == 0:
+    sys.exit(f"[nif] !! export failed ({res}): no nif was written; see the messages above")
+
+# ------------------------------------------------------------------ check by re-importing
+log("checking the exported nif")
+for o in list(bpy.data.objects):
+    bpy.data.objects.remove(o)
+for a in list(bpy.data.actions):          # so only what's really in the nif counts below
+    bpy.data.actions.remove(a)
+bpy.ops.import_scene.pynifly(filepath=OUT)
+objs = bpy.data.objects
+roots = [o for o in objs if o.get("pynRoot")]
+if len(roots) != 1:
+    fail(f"expected 1 root node, found {len(roots)}: {[o.name for o in roots]}")
+elif roots[0].get("pynNodeName") != ROOT:
+    fail(f"root is '{roots[0].get('pynNodeName')}', expected '{ROOT}' (extra Scene Root?)")
+b = objs.get("BSXFlags:BSX")
+if b is None:
+    fail("no BSXFlags")
+elif set(b.pyn_bsxflags.value.replace(" ", "").split("|")) != set(BSX_WANT.replace(" ", "").split("|")):
+    fail(f"BSXFlags is '{b.pyn_bsxflags.value}'")
+if anim_objs:
+    seqs = sorted(a.name for a in bpy.data.actions if a.get("pynController") == "NiControllerSequence")
+    need = set(SEQ_NAMES) if SEQ_NAMES else {"On", "Off", "UnpoweredOn", "UnpoweredOff"}
+    if GLOW_DUPS:
+        need |= {"On", "Off", "UnpoweredOn", "UnpoweredOff"}
+    if not need <= set(seqs):
+        fail(f"power animations missing from the nif (found {seqs})")
+    else:
+        log("animations in the nif: " + ", ".join(seqs))
+for name, (bgsm, alpha) in wanted.items():
+    o = objs.get(name)
+    if o is None or not o.data.materials:
+        fail(f"shape {name} missing after export (see PyNifly's warnings above for why)")
+        continue
+    if len(o.data.vertices) > 65535:
+        fail(f"{name}: {len(o.data.vertices)} vertices in the nif; the game can't show more than 65535 "
+             "in one shape (it would come out as a crumpled mess)")
+    m = o.data.materials[0]
+    got = m.get("BSLSP_Shader_Name", "")
+    if got.lower() != bgsm.lower():
+        fail(f"{name}: material '{got}', expected '{bgsm}'")
+    # Shader flags and alpha are NOT checked here: when a shape names a .bgsm, PyNifly's import
+    # shows the BGSM's settings (read from your Data folder), not the nif's. In Fallout 4 the
+    # BGSM is what the game uses for those, so the materials stage sets and checks them.
+# the nif's real size must match what we meant to export (switch part in its rest pose: On)
+for _dn, _loc in DOOR_REST.items():           # doors: closed
+    _d = objs.get(_dn)
+    if _d is None:
+        fail(f"door node {_dn} missing after export")
+        continue
+    if _d.animation_data:
+        _d.animation_data.action = None
+    _d.location, _d.rotation_euler = _loc, (0.0, 0.0, 0.0)
+bpy.context.view_layer.update()
+_pv = objs.get("SwitchPivot")
+if _pv is not None:
+    if _pv.animation_data:
+        _pv.animation_data.action = None
+    _pv.rotation_euler = (0.0, 0.0, 0.0)
+    bpy.context.view_layer.update()
+got = [objs[n].matrix_world @ v.co for n in wanted if objs.get(n) is not None for v in objs[n].data.vertices]
+if got and pts:
+    glo = [min(p[i] for p in got) for i in range(3)]
+    ghi = [max(p[i] for p in got) for i in range(3)]
+    for i, axis in enumerate("XYZ"):
+        tol = max(2.0, 0.02 * (hi[i] - lo[i]))
+        if abs(glo[i] - lo[i]) > tol or abs(ghi[i] - hi[i]) > tol:
+            fail(f"size in the nif is wrong on {axis}: {glo[i]:.0f}..{ghi[i]:.0f}, expected {lo[i]}..{hi[i]}")
+    if not errors:
+        log("size in the nif matches")
+if markers:
+    fms = [o for o in objs if o.name.startswith("BSFurnitureMarkerNode")]
+    if len(fms) != len(markers):
+        fail(f"furniture: {len(fms)} seat marker(s) in the nif, expected {len(markers)}")
+    else:
+        log(f"furniture markers in the nif: {len(fms)}")
+if DOOR_REST and LEAF_COLS:
+    _lc = [o for o in objs if o.get("pynRigidBody") and any(
+        con.type == "COPY_TRANSFORMS" and getattr(con, "target", None) is not None
+        and con.target.name in DOOR_REST for con in o.constraints)]
+    if len(_lc) < len(LEAF_COLS):
+        fail(f"door: {len(_lc)} leaf collision(s) moving with the doors in the nif, expected {len(LEAF_COLS)}")
+    else:
+        log(f"door collisions in the nif, moving with the doors: {len(_lc)}")
+    for o in _lc:
+        rb, gp, go = o.rigid_body, getattr(o, "pyn_fo4phys", None), getattr(o, "pyn_collisionobj", None)
+        got = (rb.type if rb else None, rb.kinematic if rb else None,
+               gp.filter_hex if gp else None, go.flags if go else None)
+        if got[:3] != ("ACTIVE", True, "2") or "SYNC_ON_UPDATE" not in str(got[3]):
+            fail(f"door collision {o.name}: {got}, expected animated (ACTIVE, keyframed, layer 2, "
+                 "SYNC_ON_UPDATE) as vanilla doors")
+if col is not None:
+    c = [o for o in objs if o.get("pynRigidBody")]
+    if not c:
+        fail("collision missing after export")
+    elif not (any(con.type == "COPY_TRANSFORMS" for r in roots for con in r.constraints)
+              or any(con.type == "COPY_TRANSFORMS" and getattr(con, "target", None) in roots
+                     for x in c for con in x.constraints)):
+        fail("collision not attached to the root")
+
+if errors:
+    sys.exit(f"[nif] FAILED check ({len(errors)} problem(s)); the nif is at {OUT}")
+log("PASS", OUT)

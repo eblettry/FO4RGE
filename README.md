@@ -1,0 +1,31 @@
+# FO4RGE — Fallout 4 Rapid Generation Engine
+
+FO4RGE turns a 3D model into a Fallout 4 object you can build in the workshop or place in the Creation Kit. Give it a `.blend`, `.glb`, `.fbx`, `.obj`, `.dae` or similar model and it makes:
+
+- the **.nif**: scaled, centred, with collision, snap points and animations;
+- the **DDS textures**, found in the model even when they're misnamed, with normal maps converted to the game's format;
+- the **.bgsm materials**;
+- the **plugin** (.esp/.esl): the object, its recipe, workshop menu tab and icon;
+- a **release zip** with every file checked and a mod page text.
+
+It drives the tools modders already use: Blender with PyNifly, texconv and FO4Edit.
+
+## Object types
+
+Statics, containers, furniture, beds, lights, power switches and doors: swinging, sliding, lifting, sectional garage doors and doors with their own animation, single or double.
+
+## Getting it
+
+Download the latest release, unzip it and start **FO4RGE.exe**. You'll also need Blender with the PyNifly add-on, texconv and FO4Edit. Read **[FO4RGE Guide.md](FO4RGE%20Guide.md)** for setup and every setting.
+
+## Running from source
+
+Needs Python 3.11 or newer with Tk.
+
+- `python forge_gui.py` starts the window.
+- `build_exe.bat` builds FO4RGE.exe with PyInstaller.
+- `make_release.bat` builds the exe and zips a release without your own projects and settings.
+
+## Licence
+
+GNU General Public License v3.0: see [LICENSE](LICENSE).
