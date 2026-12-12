@@ -12,6 +12,7 @@ echo Installing PyInstaller (once)...
 echo Building FO4RGE.exe, this takes a minute...
 set "ICON="
 if exist "%~dp0fo4rge.ico" set ICON=--icon "%~dp0fo4rge.ico"
+if exist "%~dp0version_info.txt" set ICON=%ICON% --version-file "%~dp0version_info.txt"
 rem one folder, not one file: a one-file exe unpacks itself to a temp folder each start, which
 rem antivirus programs (and Nexus's upload scan) often flag as suspicious
 set "DIST=%TEMP%\forge_exe_build\dist"

@@ -11,7 +11,7 @@ mkdir "%STAGE%"
 rem robocopy: exit codes below 8 mean success
 robocopy "%~dp0." "%STAGE%" /e /njh /njs /ndl /nfl /np ^
   /xd projects release __pycache__ _menuscan build ^
-  /xf tools.toml look.json menus_cache.txt menus_cache.txt.* probe.bat probe_pynifly.py probe_report.txt make_release.bat *.pyc
+  /xf tools.toml look.json menus_cache.txt menus_cache.txt.* probe.bat probe_pynifly.py probe_report.txt make_release.bat version_info.txt *.pyc
 if errorlevel 8 goto fail
 mkdir "%STAGE%\projects"
 for /f %%d in ('powershell -NoProfile -Command "Get-Date -Format yyyy-MM-dd"') do set "TODAY=%%d"
