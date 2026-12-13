@@ -131,8 +131,13 @@ SECTIONS = [
     ("Skins", "Color variants. Each non-default skin becomes a Material Swap in the plugin.", [
         T("materials.skins", "Skins", [
             F("suffix", "Suffix", width=10, help='empty = the default skin; e.g. _mm makes rib_hull_mm.bgsm'),
-            F("swap", "Material swap EditorID", width=24),
-            F("sets", "Material sets it changes", "list", width=36, help="comma-separated; empty = all"),
+            F("swap", "Material swap EditorID", width=24,
+              help="the name of this skin's Material Swap record in the plugin; empty = made for you "
+                   "(<project>_Swap<suffix>, e.g. RIBs_Swap_bos)"),
+            F("sets", "Material sets it changes", "list", width=36,
+              help="which materials this skin replaces: Names from the Material sets table in the Materials "
+                   "section, comma-separated, e.g. rib_hull, rib_outboard. Empty = all of them. The sets left "
+                   "out keep the default look"),
             F("own_maps", "Own normal/spec maps", "bool", default=False),
         ], new={"suffix": "_new", "own_maps": False}),
     ]),

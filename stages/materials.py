@@ -163,7 +163,7 @@ def run(cfg, pdir, tools):
         name, folder = st["name"], bs(st.get("dir", ""))
         for skin in skins:
             suf = skin.get("suffix", "")
-            if suf and name not in skin.get("sets", [s["name"] for s in mc["set"]]):
+            if suf and name not in (skin.get("sets") or [s["name"] for s in mc["set"]]):
                 continue                                   # this skin doesn't swap this set
             fname = name + suf + ".bgsm"
             if name.endswith("_glow") and suf:

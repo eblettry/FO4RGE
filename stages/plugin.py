@@ -167,11 +167,20 @@ def generate(cfg, pdir, result_path, ini_dir):
     L.append("  if Assigned(plugin) then begin")
     # material swaps, derived from the materials stage: <dir>\<set>.bgsm -> <dir>\<set><suffix>.bgsm
     sets = {s["name"]: s.get("dir", "") for s in mc.get("set", [])}
+    _proj = re.sub(r"[^A-Za-z0-9_]", "", os.path.basename(os.path.normpath(cfg.get("_build", ""))) or "forge")
     for sk in mc.get("skins", []):
-        if not sk.get("suffix") or not sk.get("swap"):
+        if sk.get("suffix") and not str(sk.get("swap", "") or "").strip():
+            # no EditorID given: make one, or the skin's objects would silently get no swap at all
+            sk["swap"] = f"{_proj}_Swap{re.sub(r'[^A-Za-z0-9_]', '', sk['suffix'])}"
+            print(f"[plugin] skin {sk['suffix']}: Material swap EditorID is empty, so it's {sk['swap']}", flush=True)
+        unknown = [n for n in (sk.get("sets") or []) if n not in sets]
+        if unknown:
+            raise SystemExit(f"[plugin] !! skin {sk.get('suffix')}: 'Material sets it changes' names {', '.join(unknown)}, "
+                             f"which isn't a material set (the Name column in Materials: {', '.join(sets)})")
+        if not sk.get("suffix"):
             continue
         L.append(f"    SwapBegin({q(sk['swap'])});")
-        for nm in sk.get("sets", list(sets)):
+        for nm in (sk.get("sets") or list(sets)):
             d = sets.get(nm, "")
             pre = (d + "\\") if d else ""
             L.append(f"    SwapPair({q(pre + nm + '.bgsm')}, {q(pre + nm + sk['suffix'] + '.bgsm')});")
