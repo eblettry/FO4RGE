@@ -610,32 +610,43 @@ end;
 // placed reference registers with the workshop, which WorkshopObjectScript does. A static
 // can't hold a script, so these are made as activators copied from a vanilla buildable
 // resource object (script included), then given their own model and Properties.
-function ResourceScore(t: IInterface; want: string): integer;
+// why a vanilla object won't do as a resource object to copy ('' = it will)
+function ResourceReject(t: IInterface): string;
 var
   m, e: string;
 begin
-  // the plainest vanilla resource object: only the workshop script, no power, no settler, no trap.
-  // A hand water pump is the model: it counts as soon as it's placed
-  Result := 0;
-  if Signature(t) <> 'ACTI' then Exit;
-  if not HasWorkshopScript(t) then Exit;
-  if ElementCount(ElementByPath(t, 'VMAD\Scripts')) <> 1 then Exit;   // traps etc. carry more scripts
-  if not HasAV(t, 'WorkshopResourceObject') then Exit;
-  if HasAV(t, 'PowerRequired') or HasAV(t, 'PowerGenerated') or HasAV(t, 'PowerRadiation') then Exit;
-  if HasKW(t, 'WorkshopWorkObject') then Exit;     // needs a settler assigned
+  Result := '';
   m := LowerCase(GetElementEditValues(t, 'Model\MODL'));
   e := LowerCase(EditorID(t));
-  if (Pos('trap', e) > 0) or (Pos('trap', m) > 0) or (Pos('turret', e) > 0) or LooksLikeTrap(t) then Exit;
+  if Signature(t) <> 'ACTI' then Result := 'not an activator'
+  else if not HasWorkshopScript(t) then Result := 'no WorkshopObjectScript'
+  else if HasAV(t, 'PowerRequired') or HasAV(t, 'PowerGenerated') or HasAV(t, 'PowerRadiation') then Result := 'uses power'
+  else if HasKW(t, 'WorkshopWorkObject') then Result := 'needs a settler'
+  else if (Pos('trap', e) > 0) or (Pos('trap', m) > 0) or (Pos('turret', e) > 0) or LooksLikeTrap(t) then Result := 'a trap or turret';
+end;
+
+function ResourceScore(t: IInterface; want: string): integer;
+var
+  m: string;
+begin
+  // the plainest vanilla resource object: the workshop script, no power, no settler, no trap.
+  // A hand water pump is the model: it counts as soon as it's placed
+  Result := 0;
+  if ResourceReject(t) <> '' then Exit;
+  m := LowerCase(GetElementEditValues(t, 'Model\MODL'));
   Result := 1;
+  if HasAV(t, 'WorkshopResourceObject') then Result := Result + 1;
   if HasAV(t, 'Water') then Result := Result + 2;
   if Pos('pump', m) > 0 then Result := Result + 2;
+  if ElementCount(ElementByPath(t, 'VMAD\Scripts')) = 1 then Result := Result + 1;
   if (want <> '') and HasAV(t, want) then Result := Result + 1;
 end;
 
 function ResourceTemplate(want, wantAV: string): IInterface;
 var
   g, r, t: IInterface;
-  j, best, sc: integer;
+  j, best, sc, shown: integer;
+  why: string;
 begin
   Result := nil;
   if want <> '' then begin
@@ -658,8 +669,20 @@ begin
       Result := t;
     end;
   end;
-  if not Assigned(Result) then
-    Problem('no buildable vanilla resource object to copy: set "Copy from" on the object');
+  if Assigned(Result) then Exit;
+  // nothing fits: show what was looked at, so "Copy from" can be set
+  Problem('no buildable vanilla resource object to copy: set "Copy from" on the object');
+  shown := 0;
+  for j := 0 to ElementCount(g) - 1 do begin
+    r := ElementByIndex(g, j);
+    if Pos('workshop_co_', LowerCase(EditorID(r))) <> 1 then Continue;
+    t := LinksTo(ElementByPath(r, 'CNAM'));
+    if not Assigned(t) or (Signature(t) <> 'ACTI') or not Assigned(ElementByPath(t, 'PRPS')) then Continue;
+    why := ResourceReject(t);
+    Say('  looked at ' + EditorID(t) + ' (' + GetElementEditValues(t, 'Model\MODL') + '): ' + why);
+    Inc(shown);
+    if shown >= 25 then Break;
+  end;
 end;
 
 // call after PropAdd: the first value given picks the best vanilla object to copy
