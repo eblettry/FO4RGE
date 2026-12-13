@@ -188,6 +188,24 @@ begin
   if Pos('trap', LowerCase(GetElementEditValues(r, 'DEST'))) > 0 then Result := True;
 end;
 
+// takes a keyword off a record, if it has it; True when it did
+function DropKW(r: IInterface; kw: string): boolean;
+var
+  lst: IInterface;
+  i: integer;
+begin
+  Result := False;
+  lst := ElementByPath(r, 'KWDA');
+  if not Assigned(lst) then Exit;
+  for i := ElementCount(lst) - 1 downto 0 do
+    if SameText(EditorID(LinksTo(ElementByIndex(lst, i))), kw) then begin
+      if ElementCount(lst) = 1 then RemoveElement(r, 'KWDA')
+      else RemoveByIndex(lst, i, True);
+      Result := True;
+      Exit;
+    end;
+end;
+
 function HasWorkshopScript(r: IInterface): boolean;
 var
   lst: IInterface;
@@ -728,6 +746,9 @@ begin
     Say('object ' + edid + ': workshop script and settings from ' + EditorID(t) + ' (' +
         GetElementEditValues(t, 'Model\MODL') + '), so what it gives counts in the settlement');
   end;
+  // scrappable like any built object (some vanilla ones can only be stored)
+  if DropKW(rec, 'UnscrappableObject') then
+    Say('object ' + edid + ': can be scrapped (the object it was copied from could only be stored)');
   // its own look and feel: no sounds, activate text or water from the object it was copied from
   RemoveElement(rec, 'SNAM');
   RemoveElement(rec, 'VNAM');
