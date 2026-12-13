@@ -62,6 +62,14 @@ def split_list(v):
     return [x.strip() for x in str(v or "").replace(";", ",").split(",") if x.strip()]
 
 
+def sig_of(ob):
+    """the record type an object is made as: a static that gives something is an activator"""
+    kind = ob.get("type", "static")
+    if kind == "static" and parse_gives(ob.get("name", ob.get("static", "")), ob.get("gives", "")):
+        return "ACTI"
+    return SIGS[kind]
+
+
 def parse_gives(name, v):
     """'Defense 2, Water 3' -> [('Safety', 2.0), ('Water', 3.0)]"""
     out = []
@@ -202,7 +210,14 @@ def generate(cfg, pdir, result_path, ini_dir):
         b = bounds.get(ob["model"].replace("/", "\\").lower())
         bargs = ", ".join(str(int(v)) for v in b) if b else "0, 0, 0, 0, 0, 0"
         kind = ob.get("type", "static")
-        if kind in ("furniture", "bed"):
+        gives = parse_gives(ob.get("name", ob["static"]), ob.get("gives", ""))
+        resource = kind == "static" and bool(gives)     # counts in the settlement: needs the workshop script
+        for av, v in gives:
+            L.append(f"    PropAdd({q(av)}, {round(v * 1000)});")
+        if resource:
+            L.append(f"    MakeResource({q(ob['static'])}, {q(ob['name'])}, {q(ob['model'])}, {q(swap)}, "
+                     f"{q(ob.get('template', ''))}, {'True' if b else 'False'}, {bargs});")
+        elif kind in ("furniture", "bed"):
             mk = ob["model"].replace("/", "\\").lower()
             for x, y, z, h in seats.get(mk, []):
                 if kind == "bed" and mk in seats.get("_auto", []):
@@ -242,9 +257,7 @@ def generate(cfg, pdir, result_path, ini_dir):
         else:
             L.append(f"    MakeStatic({q(ob['static'])}, {q(ob['name'])}, {q(ob['model'])}, {q(swap)}, "
                      f"{'True' if b else 'False'}, {bargs});")
-        for av, v in parse_gives(ob.get("name", ob["static"]), ob.get("gives", "")):
-            L.append(f"    PropAdd({q(av)}, {round(v * 1000)});")
-        L.append(f"    ApplyProps({q(SIGS[kind])}, {q(ob['static'])}, {'False' if kind == 'static' else 'True'});")
+        L.append(f"    ApplyProps({q(sig_of(ob))}, {q(ob['static'])}, {'False' if kind == 'static' and not resource else 'True'});")
     # an empty Tab name or keyword (the window leaves empty fields out): defaults, not a crash
     tab = dict(pc.get("tab") or {})
     _stem = os.path.splitext(pc["file"])[0]
@@ -278,7 +291,7 @@ def generate(cfg, pdir, result_path, ini_dir):
         swap = swap_of.get(ob.get("skin", ""), "") if ob.get("skin") else ""
         for pk in split_list(ob.get("perks", "")):
             L.append(f"    PerkAdd({q(pk)});")
-        L.append(f"    MakeRecipe({q(ob['recipe'])}, {q(SIGS[ob.get('type', 'static')])}, {q(ob['static'])}, "
+        L.append(f"    MakeRecipe({q(ob['recipe'])}, {q(sig_of(ob))}, {q(ob['static'])}, "
                  f"{q(ob.get('icon', ''))}, "
                  f"{q(ob['model'])}, {q(swap)}, {q(' '.join(str(ob.get('description', '')).split()))});")
     L.append(f"    WriteIni({q(ini_dir + os.sep)}, {q(ini_name(cfg))});")

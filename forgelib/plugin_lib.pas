@@ -157,12 +157,47 @@ begin
 end;
 
 // ---------------------------------------------------------------- statics
+function HasKW(r: IInterface; kw: string): boolean;
+var
+  lst: IInterface;
+  i: integer;
+begin
+  Result := False;
+  lst := ElementByPath(r, 'KWDA');
+  if not Assigned(lst) then Exit;
+  for i := 0 to ElementCount(lst) - 1 do
+    if SameText(EditorID(LinksTo(ElementByIndex(lst, i))), kw) then begin
+      Result := True;
+      Exit;
+    end;
+end;
+
+function HasWorkshopScript(r: IInterface): boolean;
+var
+  lst: IInterface;
+  i: integer;
+begin
+  Result := False;
+  lst := ElementByPath(r, 'VMAD\Scripts');
+  if not Assigned(lst) then Exit;
+  for i := 0 to ElementCount(lst) - 1 do
+    if SameText(GetElementEditValues(ElementByIndex(lst, i), 'ScriptName'), 'WorkshopObjectScript') then begin
+      Result := True;
+      Exit;
+    end;
+end;
+
 procedure MakeStatic(edid, nm, model, swap: string; useBounds: boolean; x1, y1, z1, x2, y2, z2: integer);
 var
   rec, sw: IInterface;
   isNew: boolean;
   s: string;
 begin
+  sw := Own('ACTI', edid);
+  if Assigned(sw) and HasWorkshopScript(sw) then begin
+    Say('object ' + edid + ': gives nothing now, so it is a static again');
+    Remove(sw);
+  end;
   rec := Own('STAT', edid);
   isNew := not Assigned(rec);
   if isNew then rec := NewRec('STAT', edid);
@@ -552,6 +587,123 @@ begin
   if not Assigned(ElementByPath(rec, 'FULL')) then Add(rec, 'FULL', True);
   SetElementEditValues(rec, 'FULL', nm);
   Say('switch ' + edid + ' "' + nm + '" ' + model);
+end;
+
+// ---------------------------------------------------------------- resource objects
+// An object that gives the settlement something (Defense, Water...) only counts once its
+// placed reference registers with the workshop, which WorkshopObjectScript does. A static
+// can't hold a script, so these are made as activators copied from a vanilla buildable
+// resource object (script included), then given their own model and Properties.
+function ResourceScore(t: IInterface; want: string): integer;
+var
+  m, e: string;
+begin
+  Result := 0;
+  if Signature(t) <> 'ACTI' then Exit;
+  if not HasWorkshopScript(t) then Exit;
+  if not HasAV(t, 'WorkshopResourceObject') then Exit;
+  if HasAV(t, 'PowerRequired') or HasAV(t, 'PowerGenerated') then Exit;
+  if HasKW(t, 'WorkshopWorkObject') then Exit;     // needs a settler assigned
+  m := LowerCase(GetElementEditValues(t, 'Model\MODL'));
+  e := LowerCase(EditorID(t));
+  Result := 1;
+  if (want <> '') and HasAV(t, want) then Result := Result + 3;
+  if (Pos('water', e) > 0) or (Pos('pump', m) > 0) then Result := Result + 1;
+end;
+
+function ResourceTemplate(want, wantAV: string): IInterface;
+var
+  g, r, t: IInterface;
+  j, best, sc: integer;
+begin
+  Result := nil;
+  if want <> '' then begin
+    Result := FindRec('ACTI', want);
+    if not Assigned(Result) then Problem('object to copy from, ' + want + ', not found (it must be an activator)')
+    else if not HasWorkshopScript(Result) then
+      Say('!! ' + want + ' has no WorkshopObjectScript: what it gives may not count in the settlement');
+    Exit;
+  end;
+  best := 0;
+  g := GroupBySignature(GameMaster, 'COBJ');
+  for j := 0 to ElementCount(g) - 1 do begin
+    r := ElementByIndex(g, j);
+    if Pos('workshop_co_', LowerCase(EditorID(r))) <> 1 then Continue;
+    t := LinksTo(ElementByPath(r, 'CNAM'));
+    if not Assigned(t) then Continue;
+    sc := ResourceScore(t, wantAV);
+    if sc > best then begin
+      best := sc;
+      Result := t;
+    end;
+  end;
+  if not Assigned(Result) then
+    Problem('no buildable vanilla resource object to copy: set "Copy from" on the object');
+end;
+
+// call after PropAdd: the first value given picks the best vanilla object to copy
+procedure MakeResource(edid, nm, model, swap, templ: string; useBounds: boolean; x1, y1, z1, x2, y2, z2: integer);
+var
+  rec, sw, t, old: IInterface;
+  isNew: boolean;
+  wantAV: string;
+  k: integer;
+begin
+  old := Own('STAT', edid);
+  if Assigned(old) then begin
+    Say('object ' + edid + ': it gives the settlement something, so it is now an activator with the '
+        + 'workshop script (a static can''t count). Scrap any placed by an earlier build and place them again');
+    Remove(old);
+  end;
+  wantAV := '';
+  if propAV.Count > 0 then begin
+    wantAV := propAV[0];
+    k := Pos('|', wantAV);
+    if k > 0 then wantAV := Copy(wantAV, 1, k - 1);
+  end;
+  rec := Own('ACTI', edid);
+  if Assigned(rec) and not HasWorkshopScript(rec) then begin
+    Remove(rec);
+    rec := nil;
+  end;
+  isNew := not Assigned(rec);
+  if isNew then begin
+    t := ResourceTemplate(templ, wantAV);
+    if not Assigned(t) then Exit;
+    rec := wbCopyElementToFile(t, plugin, True, True);
+    if not Assigned(rec) then begin
+      Problem(edid + ': could not copy ' + EditorID(t));
+      Exit;
+    end;
+    SetElementEditValues(rec, 'EDID', edid);
+    Say('object ' + edid + ': workshop script and settings from ' + EditorID(t) + ' (' +
+        GetElementEditValues(t, 'Model\MODL') + '), so what it gives counts in the settlement');
+  end;
+  // its own look and feel: no sounds, activate text or water from the object it was copied from
+  RemoveElement(rec, 'SNAM');
+  RemoveElement(rec, 'VNAM');
+  RemoveElement(rec, 'ATTX');
+  RemoveElement(rec, 'WNAM');
+  if useBounds then begin
+    if not Assigned(ElementByPath(rec, 'OBND')) then Add(rec, 'OBND', True);
+    SetElementNativeValues(rec, 'OBND\X1', x1); SetElementNativeValues(rec, 'OBND\Y1', y1);
+    SetElementNativeValues(rec, 'OBND\Z1', z1); SetElementNativeValues(rec, 'OBND\X2', x2);
+    SetElementNativeValues(rec, 'OBND\Y2', y2); SetElementNativeValues(rec, 'OBND\Z2', z2);
+  end else if isNew then
+    Problem(edid + ': new object without bounds (run the Model stage first)');
+  RemoveElement(rec, 'Model');
+  Add(rec, 'Model', True);
+  SetElementEditValues(rec, 'Model\MODL', model);
+  if swap <> '' then begin
+    sw := Own('MSWP', swap);
+    if Assigned(sw) then begin
+      Add(ElementByPath(rec, 'Model'), 'MODS', True);
+      SetElementEditValues(rec, 'Model\MODS', RefHex(sw));
+    end else Problem(edid + ': material swap ' + swap + ' not found');
+  end;
+  if not Assigned(ElementByPath(rec, 'FULL')) then Add(rec, 'FULL', True);
+  SetElementEditValues(rec, 'FULL', nm);
+  Say('resource object ' + edid + ' "' + nm + '" ' + model);
 end;
 
 // ---------------------------------------------------------------- doors

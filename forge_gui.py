@@ -247,10 +247,13 @@ SECTIONS = [
               help="perk EditorIDs the player needs to build it, comma-separated, e.g. LocalLeader01 or "
                    "Science02, Gunsmith01 (all are needed; each rank is its own perk: LocalLeader02 = rank 2)"),
             F("gives", "Gives", width=22,
-              help="what it adds to the settlement, e.g. Defense 2, Water 3. Also: Food, Power, Happiness, Beds"),
+              help="what it adds to the settlement, e.g. Defense 2, Water 3. Also: Food, Power, Happiness, Beds. "
+                   "A static that gives something is made as a vanilla-style resource object (an activator "
+                   "with the workshop script), because only those count in the settlement"),
             F("template", "Copy from", width=26,
               help="containers and furniture: the vanilla record whose sounds and settings yours gets, e.g. "
-                   "WorkshopFootlocker01 or a vanilla chair; empty = a buildable vanilla one. Used when it is first made", types=["container", "furniture", "bed", "light", "switch", "door"]),
+                   "WorkshopFootlocker01 or a vanilla chair; empty = a buildable vanilla one. Used when it is first made. "
+                   "Statics that give something: a vanilla activator with WorkshopObjectScript", types=["static", "container", "furniture", "bed", "light", "switch", "door"]),
             F("seats", "Seats", "int", width=6,
               help="furniture: how many seats, spread evenly along the model; beds: how many sleepers side by "
                    "side (2 = double bed). Ignored if your blend has empties named Seat (chairs) or Bed (beds)", types=["furniture", "bed"]),
