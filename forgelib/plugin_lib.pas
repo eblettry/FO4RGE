@@ -703,6 +703,31 @@ begin
   end;
 end;
 
+// its keywords, scripts and flags, for the log: what it took over from the vanilla object
+function RecordSummary(r: IInterface): string;
+var
+  lst: IInterface;
+  i: integer;
+  k, sc: string;
+begin
+  k := '';
+  lst := ElementByPath(r, 'KWDA');
+  for i := 0 to ElementCount(lst) - 1 do begin
+    if k <> '' then k := k + ', ';
+    k := k + EditorID(LinksTo(ElementByIndex(lst, i)));
+  end;
+  sc := '';
+  lst := ElementByPath(r, 'VMAD\Scripts');
+  for i := 0 to ElementCount(lst) - 1 do begin
+    if sc <> '' then sc := sc + ', ';
+    sc := sc + GetElementEditValues(ElementByIndex(lst, i), 'ScriptName');
+  end;
+  if k = '' then k := 'none';
+  if sc = '' then sc := 'none';
+  Result := 'keywords ' + k + '; scripts ' + sc + '; record flags ' + GetElementEditValues(r, 'Record Header\Record Flags')
+    + '; flags ' + GetElementEditValues(r, 'FNAM');
+end;
+
 // call after PropAdd: the first value given picks the best vanilla object to copy
 procedure MakeResource(edid, nm, model, swap, templ: string; useBounds: boolean; x1, y1, z1, x2, y2, z2: integer);
 var
@@ -774,6 +799,7 @@ begin
   if not Assigned(ElementByPath(rec, 'FULL')) then Add(rec, 'FULL', True);
   SetElementEditValues(rec, 'FULL', nm);
   Say('resource object ' + edid + ' "' + nm + '" ' + model);
+  Say('  ' + edid + ' carries: ' + RecordSummary(rec));
 end;
 
 // ---------------------------------------------------------------- doors
