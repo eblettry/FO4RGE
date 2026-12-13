@@ -10,6 +10,10 @@ FO4RGE turns a 3D model into a Fallout 4 object you can build in the workshop or
 
 It drives the tools modders already use: Blender with PyNifly, texconv and FO4Edit.
 
+## Video tutorial
+
+Watch FO4RGE take a model into the game, step by step: **[FO4RGE tutorial on YouTube](https://youtu.be/jJhxJOZAtFQ)**
+
 ## Object types
 
 Statics, containers, furniture, beds, lights, power switches and doors: swinging, sliding, lifting, sectional garage doors and doors with their own animation, single or double.

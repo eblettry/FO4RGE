@@ -4,6 +4,8 @@
 
 It does this by driving programs you already use for modding: Blender (with PyNifly) for the mesh, texconv for the textures and FO4Edit for the plugin.
 
+Prefer to watch? The **[video tutorial](https://youtu.be/jJhxJOZAtFQ)** shows the whole process, from setup to a working object in game.
+
 ## Contents
 
 1. [What you need](#1-what-you-need)
@@ -151,7 +153,7 @@ Set **Type** for each row in the Objects section.
 | **switch** | a wall power switch | Moving part, Switch angle |
 | **door** | opens and closes | see [section 8](#8-doors) |
 
-Every object also has a **Name in game**, a **Menu text** (shown when it's selected in the workshop), **Needs perks** (e.g. `LocalLeader01`), **Gives** (e.g. `Defense 2, Water 3`; also Food, Power, Happiness, Beds) and the plugin's **Recipe cost** (e.g. `c_Steel 10`).
+Every object also has a **Name in game**, a **Menu text** (shown when it's selected in the workshop), **Needs perks** (e.g. `LocalLeader01`), **Gives** (e.g. `Defense 2, Water 3`; also Food, Power, Happiness, Beds. A static that gives something is built as a vanilla-style resource object, an activator with the workshop script, because only those count in the settlement) and the plugin's **Recipe cost** (e.g. `c_Steel 10`).
 
 ### Furniture and beds
 
