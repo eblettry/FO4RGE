@@ -640,6 +640,7 @@ begin
   else if not HasWorkshopScript(t) then Result := 'no WorkshopObjectScript'
   else if HasAV(t, 'PowerRequired') or HasAV(t, 'PowerGenerated') or HasAV(t, 'PowerRadiation') then Result := 'uses power'
   else if HasKW(t, 'WorkshopWorkObject') then Result := 'needs a settler'
+  else if HasKW(t, 'UnscrappableObject') then Result := 'can only be stored (a quest object?)'
   else if (Pos('trap', e) > 0) or (Pos('trap', m) > 0) or (Pos('turret', e) > 0) or LooksLikeTrap(t) then Result := 'a trap or turret';
 end;
 
@@ -657,6 +658,7 @@ begin
   if HasAV(t, 'Water') then Result := Result + 2;
   if Pos('pump', m) > 0 then Result := Result + 2;
   if ElementCount(ElementByPath(t, 'VMAD\Scripts')) = 1 then Result := Result + 1;
+  if not Assigned(ElementByPath(t, 'KWDA')) then Result := Result + 1;
   if (want <> '') and HasAV(t, want) then Result := Result + 1;
 end;
 
@@ -771,9 +773,14 @@ begin
     Say('object ' + edid + ': workshop script and settings from ' + EditorID(t) + ' (' +
         GetElementEditValues(t, 'Model\MODL') + '), so what it gives counts in the settlement');
   end;
-  // scrappable like any built object (some vanilla ones can only be stored)
-  if DropKW(rec, 'UnscrappableObject') then
-    Say('object ' + edid + ': can be scrapped (the object it was copied from could only be stored)');
+  // none of the vanilla object's keywords (UnscrappableObject made it store-only, quest keywords
+  // could tie it to a quest) and none of its preview pose: only the workshop script and Properties
+  if Assigned(ElementByPath(rec, 'KWDA')) then
+    Say('object ' + edid + ': keywords taken over from the vanilla object removed (' +
+        RecordSummary(rec) + '), so it can be scrapped');
+  RemoveElement(rec, 'KWDA');
+  RemoveElement(rec, 'KSIZ');
+  RemoveElement(rec, 'PTRN');
   // its own look and feel: no sounds, activate text or water from the object it was copied from
   RemoveElement(rec, 'SNAM');
   RemoveElement(rec, 'VNAM');
