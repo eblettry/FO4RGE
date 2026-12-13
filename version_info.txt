@@ -1,18 +1,18 @@
 # Windows version details for FO4RGE.exe (Properties > Details), read by PyInstaller.
 # Antivirus programs trust an exe more when it says what it is.
 VSVersionInfo(
-  ffi=FixedFileInfo(filevers=(1, 1, 0, 0), prodvers=(1, 1, 0, 0), mask=0x3f, flags=0x0,
+  ffi=FixedFileInfo(filevers=(1, 2, 0, 0), prodvers=(1, 2, 0, 0), mask=0x3f, flags=0x0,
                     OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)),
   kids=[
     StringFileInfo([StringTable('040904B0', [
       StringStruct('CompanyName', 'FO4RGE'),
       StringStruct('FileDescription', 'FO4RGE - Fallout 4 Rapid Generation Engine'),
-      StringStruct('FileVersion', '1.1.0'),
+      StringStruct('FileVersion', '1.2.0'),
       StringStruct('InternalName', 'FO4RGE'),
       StringStruct('LegalCopyright', 'GPL-3.0 - https://github.com/eblettry/FO4RGE'),
       StringStruct('OriginalFilename', 'FO4RGE.exe'),
       StringStruct('ProductName', 'FO4RGE'),
-      StringStruct('ProductVersion', '1.1.0')])]),
+      StringStruct('ProductVersion', '1.2.0')])]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])
   ]
 )
