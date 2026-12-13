@@ -172,6 +172,22 @@ begin
     end;
 end;
 
+// a trap copied by FO4RGE 1.1 (its scripts, keywords or sounds name a trap)
+function LooksLikeTrap(r: IInterface): boolean;
+var
+  lst: IInterface;
+  i: integer;
+begin
+  Result := False;
+  lst := ElementByPath(r, 'VMAD\Scripts');
+  for i := 0 to ElementCount(lst) - 1 do
+    if Pos('trap', LowerCase(GetElementEditValues(ElementByIndex(lst, i), 'ScriptName'))) > 0 then Result := True;
+  lst := ElementByPath(r, 'KWDA');
+  for i := 0 to ElementCount(lst) - 1 do
+    if Pos('trap', LowerCase(EditorID(LinksTo(ElementByIndex(lst, i))))) > 0 then Result := True;
+  if Pos('trap', LowerCase(GetElementEditValues(r, 'DEST'))) > 0 then Result := True;
+end;
+
 function HasWorkshopScript(r: IInterface): boolean;
 var
   lst: IInterface;
@@ -598,17 +614,22 @@ function ResourceScore(t: IInterface; want: string): integer;
 var
   m, e: string;
 begin
+  // the plainest vanilla resource object: only the workshop script, no power, no settler, no trap.
+  // A hand water pump is the model: it counts as soon as it's placed
   Result := 0;
   if Signature(t) <> 'ACTI' then Exit;
   if not HasWorkshopScript(t) then Exit;
+  if ElementCount(ElementByPath(t, 'VMAD\Scripts')) <> 1 then Exit;   // traps etc. carry more scripts
   if not HasAV(t, 'WorkshopResourceObject') then Exit;
-  if HasAV(t, 'PowerRequired') or HasAV(t, 'PowerGenerated') then Exit;
+  if HasAV(t, 'PowerRequired') or HasAV(t, 'PowerGenerated') or HasAV(t, 'PowerRadiation') then Exit;
   if HasKW(t, 'WorkshopWorkObject') then Exit;     // needs a settler assigned
   m := LowerCase(GetElementEditValues(t, 'Model\MODL'));
   e := LowerCase(EditorID(t));
+  if (Pos('trap', e) > 0) or (Pos('trap', m) > 0) or (Pos('turret', e) > 0) or LooksLikeTrap(t) then Exit;
   Result := 1;
-  if (want <> '') and HasAV(t, want) then Result := Result + 3;
-  if (Pos('water', e) > 0) or (Pos('pump', m) > 0) then Result := Result + 1;
+  if HasAV(t, 'Water') then Result := Result + 2;
+  if Pos('pump', m) > 0 then Result := Result + 2;
+  if (want <> '') and HasAV(t, want) then Result := Result + 1;
 end;
 
 function ResourceTemplate(want, wantAV: string): IInterface;
@@ -662,6 +683,11 @@ begin
     if k > 0 then wantAV := Copy(wantAV, 1, k - 1);
   end;
   rec := Own('ACTI', edid);
+  if Assigned(rec) and (templ = '') and ((ElementCount(ElementByPath(rec, 'VMAD\Scripts')) <> 1) or LooksLikeTrap(rec)) then begin
+    Say('object ' + edid + ': was copied from a trap by the previous FO4RGE; copying a water pump instead');
+    Remove(rec);
+    rec := nil;
+  end;
   if Assigned(rec) and not HasWorkshopScript(rec) then begin
     Remove(rec);
     rec := nil;
