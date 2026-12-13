@@ -429,6 +429,37 @@ def record_alpha(base, a):
     return kind
 
 
+def hidden_faces(o, slot, alpha):
+    """how much of the part (by area) has a fully clear texture under it: faces the game won't draw at
+    all once its material cuts out clear pixels. Holes in a fence or a leaf card are partial; a whole
+    face clear is nearly always an alpha channel that holds a mask, not see-through"""
+    me = o.data
+    uv = me.uv_layers.active
+    if uv is None:
+        return 0.0
+    h, w = alpha.shape
+    tot = hid = 0.0
+    for p in me.polygons:
+        if len(o.material_slots) > 1 and p.material_index != slot:
+            continue
+        pts = [uv.data[i].uv for i in p.loop_indices]
+        cu, cv = sum(q[0] for q in pts) / len(pts), sum(q[1] for q in pts) / len(pts)
+        pts = [(cu + (q[0] - cu) * 0.8, cv + (q[1] - cv) * 0.8) for q in pts] + [(cu, cv)]
+        clear = all(alpha[min(h - 1, max(0, int((v % 1.0) * h))), min(w - 1, max(0, int((u % 1.0) * w)))] < 0.5
+                    for u, v in pts)
+        tot += p.area
+        hid += p.area if clear else 0.0
+    return hid / tot if tot else 0.0
+
+
+def warn_hidden(o, slot, base, alpha):
+    f = hidden_faces(o, slot, alpha)
+    if f >= 0.02:
+        log(f"!! {base}: {f * 100:.0f}% of {o.name}'s surface has a fully clear texture and won't show in "
+            f"game if its material cuts out (Cut out in Materials > Material sets). The model's alpha "
+            f"channel is probably a mask, not see-through: untick Cut out for this set")
+
+
 for part in job["parts"]:
     o = bpy.data.objects.get(part["object"])
     base = part["base"]
@@ -445,6 +476,10 @@ for part in job["parts"]:
                 and base not in alpha_kinds():         # made by an older FO4RGE: classify it now
             im = bpy.data.images.load(paths["d"])
             record_alpha(base, pixels(im, 256, 256)[..., 3])
+            bpy.data.images.remove(im)
+        if bb is not None and bb.inputs.get("Alpha") is not None and bb.inputs["Alpha"].is_linked:
+            im = bpy.data.images.load(paths["d"])
+            warn_hidden(o, slot, base, pixels(im, 512, 512)[..., 3])
             bpy.data.images.remove(im)
         continue
     b = principled(mat)
@@ -491,6 +526,8 @@ for part in job["parts"]:
                     src = (src or "") + f"; see-through from {a_img.name} ({'alpha' if use_alpha_ch else 'grey'})"
                     kind = record_alpha(base, d[..., 3])
                     src += f", {'partly see-through: blended' if kind == 'soft' else 'cut out'}"
+        if a_in is not None and a_in.is_linked:
+            warn_hidden(o, slot, base, d[..., 3])
         if col_img is not None:
             FLAT.discard(os.path.basename(paths["d"]))
         save(d, paths["d"]); written += 1

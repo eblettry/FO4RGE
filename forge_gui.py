@@ -123,6 +123,11 @@ SECTIONS = [
             F("dir", "Folder", width=12),
             F("textures", "Texture base", width=24),
             F("cast_shadows", "Shadows", "bool", default=True),
+            F("bgsm.alpha_test", "Cut out", "bool", default=False,
+              help="see-through holes: pixels whose colour texture is clear (alpha below 128) aren't drawn, "
+                   "for leaves, fences, chains. New project ticks it when the model's material uses its "
+                   "texture's alpha. Untick it if parts of your model are missing in game: some models keep "
+                   "a mask in the alpha channel that isn't meant as see-through"),
             F("bgsm.alpha_blend", "Alpha blend", "choice", choices=BLENDS, width=14),
             F("bgsm.alpha", "Alpha", "float", width=8, help="0 = invisible, 1 = solid"),
             F("bgsm.two_sided", "Two-sided", "bool", default=False),
