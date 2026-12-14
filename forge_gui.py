@@ -80,6 +80,18 @@ SECTIONS = [
           help='"auto" = made from the meshes below; or the name of a collision mesh in the blend; empty = none'),
         F("nif.collision_decimate", "Simplify auto collision", "float", width=10,
           help="1 = full detail, 0.3 = keep 30% of the faces"),
+        F("nif.bob", "Bob", "bool", default=False,
+          help="also make a copy of the mesh that rocks gently for ever, like a boat moored on the water: "
+               "<mesh>_bob.nif (e.g. MyMod\\boat_bob.nif). Give that Mesh to the objects that should bob and "
+               "keep the still one for the others (on land, on a trailer). Every placed copy rocks in step; "
+               "the collision stays still. Not for drivable boats: Fusion Vehicles floats those itself"),
+        F("nif.bob_height", "Bob height (m)", "float", width=6,
+          help="Bob: how far it rises and falls from the middle, in metres; empty = 0.03 (3 cm)"),
+        F("nif.bob_roll", "Bob roll (deg)", "float", width=6,
+          help="Bob: how far it rolls side to side, in degrees (it pitches 2/3 of that); empty = 1.5"),
+        F("nif.bob_period", "Bob every (s)", "float", width=6,
+          help="Bob: seconds for one rise and fall; empty = 5. Roll and pitch run on slightly different "
+               "beats so the motion doesn't look like an obvious loop"),
         T("nif.shapes", "Meshes", [
             F("object", "Blender object", width=22),
             F("material_slot", "Material slot", "int", width=6,

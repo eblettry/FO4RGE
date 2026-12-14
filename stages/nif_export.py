@@ -78,6 +78,11 @@ log("root", root.name)
 dz = float(nif.get("z_offset", 0.0))
 SCALE = float(nif.get("scale", 1.0))         # 70 for a model made in meters (1 game unit = 1.43 cm)
 _mkey = nif["output"].replace("/", "\\").lower()
+# Bob: a second copy of the nif, <name>_bob.nif, that rocks gently for ever (a boat moored on the
+# water). Objects that should bob use that model; the others keep the still one
+BOB = bool(nif.get("bob", False))
+BOB_OUTPUT = os.path.splitext(nif["output"])[0] + "_bob.nif"
+OUT_BOB = os.path.join(BUILD, "Data", "Meshes", BOB_OUTPUT)
 LIGHTS = [ob for ob in cfg.get("plugin", {}).get("objects", [])
           if ob.get("type") == "light" and str(ob.get("model", "")).replace("/", "\\").lower() == _mkey]
 MOUNT = str(LIGHTS[0].get("mount", "floor")).lower() if LIGHTS else "floor"
@@ -1138,7 +1143,10 @@ if pts:
     bdir = os.path.join(BUILD, "_work")
     os.makedirs(bdir, exist_ok=True)
     with open(os.path.join(bdir, "bounds.json"), "w") as f:
-        json.dump({nif["output"].replace("/", "\\").lower(): lo + hi}, f)
+        _bk = {nif["output"].replace("/", "\\").lower(): lo + hi}
+        if BOB:
+            _bk[BOB_OUTPUT.replace("/", "\\").lower()] = lo + hi
+        json.dump(_bk, f)
     log("bounds", lo, hi)
     dims = [max(p[i] for p in pts) - min(p[i] for p in pts) for i in range(3)]
     log("size in game: " + " x ".join(f"{d / 70:.2f}" for d in dims) + " m (70 game units = 1 m)")
@@ -2034,6 +2042,68 @@ except RuntimeError as e:
 if not os.path.isfile(OUT) or os.path.getsize(OUT) == 0:
     sys.exit(f"[nif] !! export failed ({res}): no nif was written; see the messages above")
 
+# ------------------------------------------------------------------ the bobbing copy
+if os.path.isfile(OUT_BOB):
+    os.remove(OUT_BOB)                     # stale, or Bob was turned off
+if BOB:
+    _boatrows = [ob for ob in cfg.get("plugin", {}).get("objects", [])
+                 if ob.get("type") == "boat" and str(ob.get("model", "")).replace("/", "\\").lower()
+                 in (_mkey, BOB_OUTPUT.replace("/", "\\").lower())]
+    if _boatrows:
+        log("!! warning: Bob is for boats that sit still (statics); a drivable boat floats by itself in "
+            "Fusion Vehicles, so don't give it the _bob model")
+    h_m = float(nif.get("bob_height") or 0.03)          # metres up and down from the middle
+    tilt = float(nif.get("bob_roll") or 1.5)             # degrees of roll; pitch is 2/3 of it
+    per = max(1.0, float(nif.get("bob_period") or 5.0))  # seconds for one rise and fall
+    _pts = [tuple(v.co) for n in wanted for v in objs[n].data.vertices]
+    _lo = [min(p[i] for p in _pts) for i in range(3)]
+    _hi = [max(p[i] for p in _pts) for i in range(3)]
+    # it rocks about a point near the waterline, as a boat does, not about its keel
+    piv = ((_lo[0] + _hi[0]) / 2, (_lo[1] + _hi[1]) / 2, _lo[2] + 0.15 * (_hi[2] - _lo[2]))
+    old = objs.get("Bob")
+    if old is not None:
+        objs.remove(old)
+    bob = objs.new("Bob", None)
+    bpy.context.scene.collection.objects.link(bob)
+    bob.parent = root
+    bob.location = piv
+    for n in wanted:
+        o = objs[n]
+        if o.parent not in (None, root):
+            continue                       # under a moving node of its own: leave it there
+        o.data.transform(Matrix.Translation(tuple(-c for c in piv)) @ o.matrix_world)
+        o.parent = bob
+        o.matrix_parent_inverse = Matrix.Identity(4)
+        o.matrix_basis = Matrix.Identity(4)
+    sc = bpy.context.scene
+    fps = sc.render.fps / (sc.render.fps_base or 1.0)
+    # rise and fall, roll and pitch on different beats (6, 5 and 7 in one loop), so the motion
+    # doesn't repeat in an obvious way; the loop joins up seamlessly
+    loop = 6 * per
+    heave, roll, pitch = h_m * 70, math.radians(tilt), math.radians(tilt) * 2 / 3
+    steps = int(loop * 4)
+    for i in range(steps + 1):
+        t = loop * i / steps
+        bob.location = (piv[0], piv[1], piv[2] + heave * math.sin(2 * math.pi * 6 * t / loop))
+        bob.rotation_euler = (pitch * math.sin(2 * math.pi * 7 * t / loop + 1.1),
+                              roll * math.sin(2 * math.pi * 5 * t / loop + 0.4), 0.0)
+        f = 1 + t * fps
+        bob.keyframe_insert("location", frame=f)
+        bob.keyframe_insert("rotation_euler", frame=f)
+    bob.animation_data.action.use_cyclic = True
+    if have_pyn and "ANIMATED" not in bsx.pyn_bsxflags.value:
+        bsx.pyn_bsxflags.value = "ANIMATED | " + bsx.pyn_bsxflags.value
+    bob.select_set(True)
+    try:
+        bpy.ops.export_scene.pynifly(filepath=OUT_BOB, target_game="FO4", check_existing=False)
+    except RuntimeError as e:
+        sys.exit(f"[nif] !! export of the bobbing copy failed: {e}")
+    if not os.path.isfile(OUT_BOB) or os.path.getsize(OUT_BOB) == 0:
+        sys.exit("[nif] !! export of the bobbing copy failed: no nif was written")
+    log(f"bob: {BOB_OUTPUT} rises and falls {h_m * 100:.0f} cm, rolls {tilt:g} deg and pitches "
+        f"{tilt * 2 / 3:.1f} deg, about every {per:g} s; give it to the objects that should bob "
+        "(Mesh), the others keep the still one")
+
 # ------------------------------------------------------------------ check by re-importing
 log("checking the exported nif")
 for o in list(bpy.data.objects):
@@ -2154,6 +2224,21 @@ if col is not None:
               or any(con.type == "COPY_TRANSFORMS" and getattr(con, "target", None) in roots
                      for x in c for con in x.constraints)):
         fail("collision not attached to the root")
+
+if BOB and not errors:
+    for o in list(bpy.data.objects):
+        bpy.data.objects.remove(o)
+    for a in list(bpy.data.actions):
+        bpy.data.actions.remove(a)
+    bpy.ops.import_scene.pynifly(filepath=OUT_BOB)
+    _bn = bpy.data.objects.get("Bob")
+    _ba = _bn.animation_data.action if _bn is not None and _bn.animation_data else None
+    if _ba is None or _ba.get("pynController") == "NiControllerSequence":
+        fail(f"bob: no rocking animation on the Bob node in {BOB_OUTPUT}")
+    elif not [c for c in _bn.children if c.type == "MESH"]:
+        fail(f"bob: the model's shapes aren't under the Bob node in {BOB_OUTPUT}")
+    else:
+        log(f"bob: {BOB_OUTPUT} has the rocking animation, its shapes under it")
 
 if errors:
     sys.exit(f"[nif] FAILED check ({len(errors)} problem(s)); the nif is at {OUT}")

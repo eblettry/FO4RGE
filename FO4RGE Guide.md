@@ -288,6 +288,8 @@ When a project is added to a plugin another of your projects builds, its release
 | Height offset | game units added to every vertex |
 | Collision | `auto` = made from the meshes; or a collision mesh's name; empty = none |
 | Simplify auto collision | 1 = full detail, 0.3 = keep 30% of the faces |
+| Bob | also makes `<mesh>_bob.nif`, a copy that rocks gently for ever, like a boat moored on the water. Give that Mesh to the objects that should bob; keep the still one for the others |
+| Bob height (m), Bob roll (deg), Bob every (s) | how far it rises and falls (default 0.03), how far it rolls (default 1.5; it pitches 2/3 of that), and the seconds for one rise and fall (default 5) |
 | Meshes | one row per Blender mesh: object, material slot, part name, material, texture base, shadows, glow, in auto collision |
 
 ### Textures
