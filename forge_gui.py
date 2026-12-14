@@ -588,7 +588,7 @@ class PluginPicker(tk.Toplevel):
                     pc = tomllib.load(fh).get("plugin", {})
             except Exception:                                # noqa: BLE001
                 continue
-            if not pc.get("file") or not pc.get("start_from") or pc.get("merge_into"):
+            if not pc.get("file") or pc.get("merge_into"):
                 continue
             proj = os.path.splitext(os.path.basename(tf))[0]
             try:
@@ -598,10 +598,16 @@ class PluginPicker(tk.Toplevel):
             if rel and os.path.splitext(rel)[1].lower() not in (".esp", ".esl", ".esm"):
                 rel += os.path.splitext(pc["file"])[1]
             shown = f"{rel}  (built as {pc['file']})" if rel and rel.lower() != pc["file"].lower() else pc["file"]
-            iid = self.tree.insert(mine, "end", text=f"{shown}    (project {proj})")
-            self.paths[iid] = pc["start_from"]
+            if pc.get("start_from"):
+                iid = self.tree.insert(mine, "end", text=f"{shown}    (project {proj})")
+                self.paths[iid] = pc["start_from"]
+            else:
+                # no copy of its own: the name is enough, the build finds the plugin that project made
+                iid = self.tree.insert(mine, "end", text=f"{shown}    (project {proj}; it has no Plugin to "
+                                                         "update: set one so its next build keeps what you add)")
+                self.paths[iid] = pc["file"]
             names.add(pc["file"].lower())
-            if curn and os.path.normcase(os.path.abspath(os.path.join(self.pdir, pc["start_from"]))) == curn:
+            if curn and os.path.normcase(os.path.abspath(os.path.join(self.pdir, self.paths[iid]))) == curn:
                 self.tree.selection_set(iid)
         if not self.tree.get_children(mine):
             self.tree.insert(mine, "end", text="(none yet)")
