@@ -20,7 +20,7 @@ def q(s):
     return "'" + str(s).replace("'", "''") + "'"
 
 
-SIGS = {"static": "STAT", "container": "CONT", "furniture": "FURN", "bed": "FURN", "light": "LIGH", "switch": "ACTI", "door": "DOOR", "boat": "FURN"}
+SIGS = {"static": "STAT", "container": "CONT", "furniture": "FURN", "bed": "FURN", "light": "LIGH", "switch": "ACTI", "door": "DOOR", "boat": "FURN", "vehicle": "FURN"}
 LIGHT_COLOURS = {"warm": (255, 210, 160), "white": (255, 250, 240), "cool": (205, 225, 255),
                  "yellow": (255, 230, 120), "red": (255, 60, 40), "green": (90, 255, 110), "blue": (90, 140, 255)}
 
@@ -179,6 +179,90 @@ def boat_catalog_name(cfg):
     return f"FO4RGE_{stem}.json"
 
 
+def car_entry(ob, m, plugin_name, ids, skins, pc):
+    """a ground vehicle's catalog entry, after Fusion Vehicles' own sedan: its wheels, suspension that
+    holds the body where the model shows it, the driver's hands on the steering wheel, headlights,
+    the sedan's sounds and physics scaled to its weight"""
+    try:
+        speed = float(ob.get("top_speed") or 110)
+        mass = float(ob.get("mass") or 0)
+    except ValueError:
+        print(f"[plugin] !! vehicle {ob['static']}: Top speed and Mass must be numbers")
+        return None
+    L_m, B_m = 2 * m["half_length"] / 70, 2 * m["half_beam"] / 70
+    if mass <= 0:                          # about 170 kg a square metre, as Fusion Vehicles' sedan
+        mass = round(max(200.0, 170.0 * L_m * B_m), -1)
+    n = len(m["wheels"])
+    radii = [w["radius"] for w in m["wheels"]]
+    r0 = round(sum(radii) / n, 3)
+    w0 = round(sum(w["width"] for w in m["wheels"]) / n, 3)
+    strength = round(14.8 / (n * 0.1), 2)  # holds the body where the model shows it (sag 0.1 each)
+    wheels = []
+    for w in m["wheels"]:
+        e = {"node": w["node"], "axle": w["axle"]}
+        if w["steers"]:
+            e["steers"] = True
+        if w["handbrake"]:
+            e["handbrake"] = True
+        if abs(w["radius"] - r0) > 0.05 * r0:
+            e["radius"] = w["radius"]
+        wheels.append(e)
+    fuel = str(ob.get("fuel", "") or "").strip().lower()
+    v = {"editor_id": ob["static"], "build_class": "car", "health": 900, "explosion": "Fallout4.esm|023D3B",
+         "reorient": {"strength": 10.0, "damping": 4.0}, "trunk": 100,
+         "chase_distance": round(max(650.0, L_m * 140), -1),
+         "wheels": wheels,
+         "fx": {"headlight": "Fallout4.esm|22B18F", "lamps": {"at": m["lamps"]}},
+         "sounds": {
+             "headlight_on": {"start_sndr": "Fallout4.esm|0481C0"},
+             "headlight_off": {"start_sndr": "Fallout4.esm|0481C1"},
+             "horn": {"start_sndr": "B21_Vehicles.esp|00083A"},
+             "engine_start": {"start_sndr": "B21_Vehicles.esp|000861", "loops_after": 2.5},
+             "idle": {"start_sndr": "B21_Vehicles.esp|000862", "rtpc": "rpm", "pitch": [1.0, 1.5]},
+             "motor": {"start_sndr": "B21_Vehicles.esp|000863", "stop_sndr": "B21_Vehicles.esp|000864",
+                       "rtpc": "rpm", "pitch": [0.6, 1.1]},
+             "gear_change": {"start_sndr": "B21_Vehicles.esp|000865"}},
+         "physics": {"chassis": {"mass": mass, "torque_roll_factor": 0.3},
+                     "driver_input": {"steer_seconds": 0.3},
+                     "steering": {"max_steering_angle_deg": 30.0, "max_speed_full_steering_angle_kmh": 30.0,
+                                  "shown_steering_angle_deg": 20.0},
+                     "engine": {"max_torque": round(mass / 12, 1)},
+                     "transmission": {"top_speed_kmh": speed},
+                     "wheel": {"radius": r0, "width": w0, "mass": 22.0, "friction": 1.2},
+                     "suspension": {"suspension_length": 0.25, "suspension_sag": 0.1,
+                                    "suspension_strength": strength, "damping_compression": 3.0,
+                                    "damping_relaxation": 1.75}}}
+    rider = {"lean_deg_per_g": 10.0}
+    if m.get("roof"):
+        rider["roof"] = m["roof"]
+    if m.get("steering"):
+        rider["steering"] = dict(m["steering"], turn_deg=80.0)
+    v["rider"] = rider
+    if m.get("passenger"):
+        v["seats"] = [{"offset": [0.0, 0.0, 0.0]}, {"offset": m["passenger"]}]
+    if fuel == "none":
+        v["fuel"] = False
+    else:
+        v["fuel_type"] = FUEL_CAR.get(fuel, "fusion_core")
+    paints = []
+    for sk in skins:
+        sid = ids.get(("MSWP", sk["swap"]))
+        if sid:
+            nm = next((o.get("name") for o in pc.get("objects", []) if o.get("skin") == sk["suffix"]),
+                      sk["suffix"].strip("_").upper())
+            paints.append({"name": nm, "swap": f"{plugin_name}|{sid}"})
+    if paints and not ob.get("skin"):
+        v["paints"] = [{"name": ob.get("name", "Default")}] + paints
+    else:
+        paints = []
+    print(f"[plugin] vehicle {ob['static']}: {L_m:.1f} m x {B_m:.1f} m, {n} wheels, {mass:.0f} kg, "
+          f"{speed:.0f} km/h, fuel {v.get('fuel_type', 'none')}"
+          + (f", {len(paints)} paint job(s) from your skins" if paints else ""))
+    return v
+
+
+FUEL_CAR = {"": "fusion_core", "coolant": "coolant", "oil": "oil", "fusion_core": "fusion_core",
+            "fusion core": "fusion_core"}
 FUEL = {"": "coolant", "coolant": "coolant", "oil": "oil", "fusion_core": "fusion_core", "fusion core": "fusion_core"}
 
 
@@ -186,7 +270,7 @@ def write_boat_catalog(cfg, result_path, out_data, plugin_name):
     """the catalog that makes this project's boats drivable with Fusion Vehicles
     (github.com/Bryant-21/b21_vehicles): one entry per boat, keyed by its furniture record"""
     pc = cfg["plugin"]
-    boats = [ob for ob in pc.get("objects", []) if ob.get("type") == "boat"]
+    boats = [ob for ob in pc.get("objects", []) if ob.get("type") in ("boat", "vehicle")]
     cdir = os.path.join(out_data, "F4SE", "Plugins", "B21_Vehicles")
     cpath = os.path.join(cdir, boat_catalog_name(cfg))
     if not boats:
@@ -219,6 +303,12 @@ def write_boat_catalog(cfg, result_path, out_data, plugin_name):
         except ValueError:
             print(f"[plugin] !! boat {ob['static']}: Top speed and Mass must be numbers")
             return False
+        if ob.get("type") == "vehicle" or m.get("car"):
+            v = car_entry(ob, m, plugin_name, ids, skins, pc)
+            if v is None:
+                return False
+            vehicles[f"{plugin_name}|{fid}"] = v
+            continue
         L_m, B_m = 2 * m["half_length"] / 70, 2 * m["half_beam"] / 70
         if mass <= 0:                      # about 100 kg a square metre of deck, as small boats are
             mass = round(max(150.0, 100.0 * L_m * B_m), -1)
@@ -345,7 +435,7 @@ def generate(cfg, pdir, result_path, ini_dir):
         if resource:
             L.append(f"    MakeResource({q(ob['static'])}, {q(ob['name'])}, {q(ob['model'])}, {q(swap)}, "
                      f"{q(ob.get('template', ''))}, {'True' if b else 'False'}, {bargs});")
-        elif kind in ("furniture", "bed", "boat"):
+        elif kind in ("furniture", "bed", "boat", "vehicle"):
             mk = ob["model"].replace("/", "\\").lower()
             for x, y, z, h in seats.get(mk, []):
                 if kind == "bed" and mk in seats.get("_auto", []):
@@ -353,11 +443,11 @@ def generate(cfg, pdir, result_path, ini_dir):
                 L.append(f"    SeatAdd({round(x * 100)}, {round(y * 100)}, {round(z * 100)}, {round(h * 10000)});")
             # a boat (Fusion Vehicles) is a chair to the game: a copy of the vanilla single-seat chair
             # NpcChairAirplaneSit01, as its guide says, gettable from every side (marker type 3)
-            tmpl = ob.get("template", "") or ("NpcChairAirplaneSit01" if kind == "boat" else "")
+            tmpl = ob.get("template", "") or ("NpcChairAirplaneSit01" if kind in ("boat", "vehicle") else "")
             L.append(f"    MakeFurniture({q(ob['static'])}, {q(ob['name'])}, {q(ob['model'])}, {q(swap)}, "
                      f"{q(tmpl)}, {'True' if b else 'False'}, {bargs}, "
-                     f"{2 if kind == 'bed' else 3 if kind == 'boat' else 1});")
-            if kind == "boat":
+                     f"{2 if kind == 'bed' else 3 if kind in ('boat', 'vehicle') else 1});")
+            if kind in ("boat", "vehicle"):
                 L.append(f"    SayID('FURN', {q(ob['static'])});")
                 for sw in swap_of.values():
                     if sw and f"    SayID('MSWP', {q(sw)});" not in L:

@@ -387,16 +387,30 @@ if DOORS:
 # the keel at the middle, BSX 706, the collision a hull-shaped body on the ANIMSTATIC layer (up to the
 # gunwale), four empty BoatWheel nodes at the hull's corners and one seat marker for the driver. The
 # plugin stage then makes the furniture record and the vehicle's catalog file from _work/forge_boat.json.
+# Ground vehicles (type vehicle) go the same way, with real wheels: the parts named Wheel, Tire, Tyre or
+# Rim (objects or materials) are cut into one wheel each, in a node at its hub (WheelFL, WheelFR...);
+# the chassis collision is the body above the axles; headlamp and tail-lamp parts go in the nodes
+# Fusion Vehicles lights.
 BOATS = [ob for ob in cfg.get("plugin", {}).get("objects", [])
-         if ob.get("type") == "boat" and str(ob.get("model", "")).replace("/", "\\").lower() == _mkey]
+         if ob.get("type") in ("boat", "vehicle") and str(ob.get("model", "")).replace("/", "\\").lower() == _mkey]
+CAR = bool(BOATS) and BOATS[0].get("type") == "vehicle"
+VK = "vehicle" if CAR else "boat"
 BOAT_ROT = Matrix.Identity(4)
 BOAT_ZCUT = None                              # world z of the hull's top: the collision stops there
-if BOATS:
+CAR_ZCUT = None                               # world z of the lowest axle: a vehicle's collision starts there
+WHEELS = []                                   # dict(pid, lo, hi, pieces) per wheel, in blend world space
+WHEEL_PIECES = set()
+LENS_PIDS = {301: "B21Veh_Lens", 302: "B21Veh_BrakeLens"}
+if CAR:
+    _vp = next((os.path.join(os.path.dirname(os.path.abspath(a)), "vehicle_prep.py") for a in sys.argv
+                if a.lower().endswith("nif_export.py")), "vehicle_prep.py")
+    exec(compile(open(_vp, encoding="utf-8").read(), _vp, "exec"))
+elif BOATS:
     bob = BOATS[0]
     _meshes = [o for o in objs if o.type == "MESH" and o.visible_get()]
     _bv = [o.matrix_world @ v.co for o in _meshes for v in o.data.vertices]
     if not _bv:
-        fail("boat: nothing to make a boat of")
+        fail(f"{VK}: nothing to make a boat of")
     else:
         _cx = (min(v.x for v in _bv) + max(v.x for v in _bv)) / 2
         _cy = (min(v.y for v in _bv) + max(v.y for v in _bv)) / 2
@@ -404,7 +418,7 @@ if BOATS:
         _ey = max(v.y for v in _bv) - min(v.y for v in _bv)
         bow = str(bob.get("bow", "") or "").strip().upper()
         if bow and bow not in ("+Y", "-Y", "+X", "-X"):
-            fail(f"boat: Bow '{bow}': use +Y, -Y, +X or -X")
+            fail(f"{VK}: Bow '{bow}': use +Y, -Y, +X or -X")
             bow = ""
         if not bow:
             ax = 1 if _ey >= _ex else 0
@@ -415,11 +429,11 @@ if BOATS:
                 mc = sum(v[ax] for v in mv) / len(mv)
                 stern = 1 if mc > (_cx, _cy)[ax] else -1
                 bow = ("-" if stern > 0 else "+") + "XY"[ax]
-                log(f"boat: the bow points {bow} in your blend (away from {', '.join(sorted(o.name for o in motor))}); "
+                log(f"{VK}: the bow points {bow} in your blend (away from {', '.join(sorted(o.name for o in motor))}); "
                     "set Bow if that's wrong")
             else:
                 bow = "-" + "XY"[ax]
-                log(f"boat: no part named Outboard, Motor or Engine, so the bow is taken to point {bow} (towards "
+                log(f"{VK}: no part named Outboard, Motor or Engine, so the bow is taken to point {bow} (towards "
                     "you in Blender's Front view, along its longest side); set Bow if it's the other way")
         BOAT_ROT = Matrix.Rotation(math.radians({"+Y": 0, "-Y": 180, "+X": 90, "-X": -90}[bow]), 4, "Z")
         _rv = [BOAT_ROT @ v for v in _bv]
@@ -431,11 +445,11 @@ if BOATS:
         try:
             _ht = float(bob.get("hull_top", "")) if str(bob.get("hull_top", "") or "").strip() else None
         except ValueError:
-            fail(f"boat: Hull top '{bob.get('hull_top')}' isn't a number (metres)")
+            fail(f"{VK}: Hull top '{bob.get('hull_top')}' isn't a number (metres)")
             _ht = None
         if _ht:
             BOAT_ZCUT = _z0 + _ht * 70 / SCALE
-            log(f"boat: the hull's collision goes up to {_ht:.2f} m above the keel (Hull top)")
+            log(f"{VK}: the hull's collision goes up to {_ht:.2f} m above the keel (Hull top)")
         elif _z1 > _z0:
             nb = 24
             wid = [0.0] * nb
@@ -448,7 +462,7 @@ if BOATS:
             wid = [(hi_[b] - lo_[b]) if lo_[b] is not None else 0.0 for b in range(nb)]
             top = max(b for b in range(nb) if wid[b] >= 0.95 * max(wid))
             BOAT_ZCUT = _z0 + (top + 1) * (_z1 - _z0) / nb
-            log(f"boat: the hull's collision goes up to {(BOAT_ZCUT - _z0) * SCALE / 70:.2f} m above the keel, "
+            log(f"{VK}: the hull's collision goes up to {(BOAT_ZCUT - _z0) * SCALE / 70:.2f} m above the keel, "
                 "the top of its widest part; what's above (consoles, seats, masts) is left out of it. Set "
                 "Hull top to change")
 shift = Matrix.Translation((dx, dy, dz)) @ Matrix.Scale(SCALE, 4) @ DOOR_ROT @ BOAT_ROT
@@ -488,7 +502,7 @@ if COL_NAME == "auto":
     bm = bmesh.new()
     used = []
     for sh in nif["shapes"]:                    # each object once, even when split by material
-        if sh.get("collision", True) and sh["object"] not in used:
+        if sh.get("collision", True) and sh["object"] not in used and sh["object"] not in WHEEL_PIECES:
             used.append(sh["object"])
     LEAF_COLS = {}
     if LEAVES:                                  # door leaves: a collision each, moving with them
@@ -747,13 +761,16 @@ _PROP_RE = re.compile(r"(prop|screw)", re.I)
 
 def _boat_part(o):
     """remember a boat's steering wheel or propeller before its transform is baked"""
-    if not BOATS or o.name.lower().startswith("boatwheel"):
+    if not BOATS or o.name.lower().startswith("boatwheel") or o.get("forge_moving"):
         return
-    kind = "steer" if _STEER_RE.search(o.name) else "prop" if _PROP_RE.search(o.name) else None
+    if CAR:
+        kind = "steer" if re.search(r"steer|helm", o.name, re.I) else None
+    else:
+        kind = "steer" if _STEER_RE.search(o.name) else "prop" if _PROP_RE.search(o.name) else None
     if not kind:
         return
     if kind == "steer" and any(p["kind"] == "steer" for p in BOAT_PARTS.values()):
-        log(f"boat: {o.name} looks like a second steering wheel; only the first one turns")
+        log(f"{VK}: {o.name} looks like a second steering wheel; only the first one turns")
         return
     mw = o.matrix_world
     if mw.translation.length > 1e-4:
@@ -1048,7 +1065,7 @@ bsx.matrix_world = Matrix.Identity(4)
 if BOATS:                             # 706, as every Fusion Vehicles model
     nif["bsx"] = "HAVOC | DYNAMIC | ARTICULATED | EXTERNAL_EMIT"
     if not COL_NAME:
-        fail("boat: a boat needs a collision (set Collision to auto in the Model section)")
+        fail(f"{VK}: a {VK} needs a collision (set Collision to auto in the Model section)")
 if have_pyn:
     bsx.pyn_bsxflags.value = nif.get("bsx", "HAVOC | ARTICULATED")
     bsx.pyn_bsxflags.name = "BSX"     # PyNifly names the block from this; blank crashes its DLL
@@ -1082,6 +1099,8 @@ if COL_NAME:
             n_all = len(cos)
             if BOAT_ZCUT is not None:
                 cos = [c for c in cos if c.z <= BOAT_ZCUT + 1e-6] or cos
+            if CAR_ZCUT is not None:      # the body above the axles: the tyres carry it, nothing low scrapes
+                cos = [c for c in cos if c.z >= CAR_ZCUT - 1e-6] or cos
             hb = _hull(cos)
             want = 120                                 # Havok takes at most 255 points in a hull
             while len(hb.verts) > 250 or (len(hb.verts) > want and want == 120):
@@ -1101,8 +1120,9 @@ if COL_NAME:
                     del ch["pynCollisionShapeType"]
             col.data = hme
             col.matrix_world = Matrix.Identity(4)
-            log(f"boat: collision {col.name}: one convex hull of the hull, {len(hme.vertices)} points "
-                f"(from {n_all})")
+            log(f"{VK}: collision {col.name}: one convex hull of the " + ("body above the axles (the wheels "
+                "and anything lower left out, as Fusion Vehicles asks)" if CAR else "hull")
+                + f", {len(hme.vertices)} points (from {n_all})")
         bake_transform(col)
         col.parent = None
         col["pynRigidBody"] = "bhkPhysicsSystem"
@@ -1126,7 +1146,7 @@ if COL_NAME:
                 col.pyn_fo4phys.filter_hex = "2"
             except AttributeError:
                 fail("this PyNifly can't set a collision's layer (update PyNifly)")
-            log("boat: collision on the ANIMSTATIC layer, a moving (keyframed) body")
+            log(f"{VK}: collision on the ANIMSTATIC layer, a moving (keyframed) body")
         for c in list(root.constraints):
             root.constraints.remove(c)
         c = root.constraints.new("COPY_TRANSFORMS")
@@ -1278,14 +1298,60 @@ def _find_boat_seat(half_length, hull_top):
         if seats:
             s = max(seats)
             seat = (0.0, round(y, 1), round(s - SIT_DROP, 1))
-            log(f"boat: the driver sits on the seat at {seat[0]:.1f}, {seat[1]:.1f} (cushion {s:.1f}, deck {deck:.1f}, "
+            log(f"{VK}: the driver sits on the seat at {seat[0]:.1f}, {seat[1]:.1f} (cushion {s:.1f}, deck {deck:.1f}, "
                 f"marker {seat[2]:.1f}); add an empty named Seat in Blender to place them yourself")
             return seat
     hs = ups(0.0, y0)
     deck = hs[-1] if hs else 0.4 * hull_top - 15
     seat = (0.0, round(y0, 1), round(deck + 15, 1))
-    log(f"boat: no seat found down the middle; the driver sits at {seat[0]:.1f}, {seat[1]:.1f}, {seat[2]:.1f}, as on a "
+    log(f"{VK}: no seat found down the middle; the driver sits at {seat[0]:.1f}, {seat[1]:.1f}, {seat[2]:.1f}, as on a "
         "chair standing on the deck; add an empty named Seat in Blender, at the seat, to place them yourself")
+    return seat
+
+
+def _find_car_seat(half_beam, half_length):
+    """the driver's marker in a vehicle: behind the steering wheel, on the cushion (the highest upward
+    surface 12 to 60 units under the wheel's centre); with no steering wheel, the front left seat"""
+    tree = _boat_tree()
+    top = hi[2] + 10
+
+    def ups(x, y):
+        out, z = [], top
+        for _ in range(40):
+            hit = tree.ray_cast(Vector((x, y, z)), Vector((0, 0, -1)))
+            if hit[0] is None:
+                break
+            if hit[1].z > 0.5:
+                out.append(hit[0].z)
+            z = hit[0].z - 0.05
+        return out
+    st = next((bp for bp in BOAT_PARTS.values() if bp["kind"] == "steer"), None)
+    if st:
+        px, py, pz = st["pivot"]
+    else:
+        px, py, pz = -0.45 * half_beam, 0.25 * half_length, lo[2] + 0.6 * (hi[2] - lo[2])
+    best = []                                    # (y, cushion z) behind the wheel
+    for k in range(60):
+        y = py - 12 - 2 * k
+        hs = [h for h in ups(px, y) if pz - 60 <= h <= pz - 12]
+        if hs:
+            best.append((y, max(hs)))
+    if best:
+        zmax = max(z for _, z in best)
+        run = sorted((y for y, z in best if z >= zmax - 3), reverse=True)
+        front_edge = ya = run[0]
+        for y in run[1:]:                         # the cushion: back from its front edge, without a gap
+            if ya - y > 4.5 or front_edge - y > 60:
+                break
+            ya = y
+        seat = (round(px, 1), round(ya + 0.35 * (front_edge - ya), 1), round(zmax - SIT_DROP, 1))
+        log(f"vehicle: the driver sits on the seat at {seat[0]:.1f}, {seat[1]:.1f} (cushion {zmax:.1f}, marker "
+            f"{seat[2]:.1f}), behind " + ("the steering wheel" if st else "the front left") +
+            "; add an empty named Seat in Blender, on the cushion, to place them yourself")
+        return seat
+    seat = (round(px, 1), round(py - 45, 1), round(pz - 30 - SIT_DROP, 1))
+    log(f"vehicle: no seat found behind the steering wheel; the driver sits at {seat[0]:.1f}, {seat[1]:.1f}, "
+        f"{seat[2]:.1f}; add an empty named Seat in Blender, on the cushion, to place them yourself")
     return seat
 
 
@@ -1303,8 +1369,10 @@ if BOATS and pts:
     if seat_e:
         sp = (shift @ seat_e[0].matrix_world).translation
         seat = (sp.x, sp.y, sp.z - SIT_DROP)
-        log(f"boat: the driver sits on your {seat_e[0].name} empty (put it on the cushion): marker {seat[0]:.1f}, "
+        log(f"{VK}: the driver sits on your {seat_e[0].name} empty (put it on the cushion): marker {seat[0]:.1f}, "
             f"{seat[1]:.1f}, {seat[2]:.1f}")
+    elif CAR:
+        seat = _find_car_seat(half_beam, half_length)
     else:
         seat = _find_boat_seat(half_length, hull_top)
     markers = [(seat[0], seat[1], seat[2], 0.0)]          # facing the bow
@@ -1313,7 +1381,8 @@ if BOATS and pts:
     with open(os.path.join(bdir, "markers.json"), "w") as f:
         json.dump({mkey: [[round(v, 3) for v in mk] for mk in markers], "_auto": []}, f)
     # four empty wheel nodes at the hull's corners: boats have no wheels, but Fusion Vehicles needs them
-    for nm, sx, sy in (("BoatWheelFL", -1, 1), ("BoatWheelFR", 1, 1), ("BoatWheelRL", -1, -1), ("BoatWheelRR", 1, -1)):
+    for nm, sx, sy in (() if CAR else (("BoatWheelFL", -1, 1), ("BoatWheelFR", 1, 1), ("BoatWheelRL", -1, -1),
+                                       ("BoatWheelRR", 1, -1))):
         o = objs.get(nm)
         if o is not None:
             objs.remove(o)
@@ -1329,7 +1398,11 @@ if BOATS and pts:
         if not shp:
             return None, []
         old = objs.get(name)
-        if old is not None:
+        if old is not None and old.name in wanted:   # a part named like its node (SteeringWheel, WheelFL)
+            old.name = name + "_Mesh"
+            wanted[old.name] = wanted.pop(name)
+            shp = [old.name if x == name else x for x in shp]
+        elif old is not None:
             objs.remove(old)
         node = objs.new(name, None)
         bpy.context.scene.collection.objects.link(node)
@@ -1373,7 +1446,7 @@ if BOATS and pts:
                                                        + up * (math.sin(math.radians(20)) * rad))]
             steering = dict(node="SteeringWheel", axis=[round(c, 3) for c in ax], turn_deg=90.0,
                             left_hand=hand(-1), right_hand=hand(1))
-            log(f"boat: steering wheel {bp['src']} turns in node SteeringWheel at "
+            log(f"{VK}: steering wheel {bp['src']} turns in node SteeringWheel at "
                 f"{', '.join(f'{c:.1f}' for c in bp['pivot'])} ({bp['how']}), about "
                 f"{', '.join(f'{c:.2f}' for c in ax)}; rim radius {rad / 0.92:.1f}, hands at 10 and 2 o'clock")
             # Fusion Vehicles leans the driver forward from the waist when the arms can't reach the
@@ -1396,7 +1469,7 @@ if BOATS and pts:
                         break                           # the cushion's front edge
                     y += 1.0
                 if y > seat[1]:
-                    log(f"boat: the wheel was {gap / 70:.2f} m out of the driver's reach: they sit "
+                    log(f"{VK}: the wheel was {gap / 70:.2f} m out of the driver's reach: they sit "
                         f"{(y - seat[1]) / 70:.2f} m further forward on the seat (y {y:.1f})")
                     seat = (seat[0], round(y, 1), seat[2])
                     markers[0] = (seat[0], seat[1], seat[2], 0.0)
@@ -1404,7 +1477,7 @@ if BOATS and pts:
                         json.dump({mkey: [[round(v, 3) for v in mk] for mk in markers], "_auto": []}, f)
                 left = short(seat[0], seat[1])
                 if left > 0:
-                    log(f"boat: !! the wheel is still {left / 70:.2f} m out of the driver's reach: in game they'll "
+                    log(f"{VK}: !! the wheel is still {left / 70:.2f} m out of the driver's reach: in game they'll "
                         "lean forward to hold it. Bring the wheel nearer the seat in Blender (or the seat nearer)")
     pp = [(pid, bp) for pid, bp in sorted(BOAT_PARTS.items()) if bp["kind"] == "prop"]
     for k, (pid, bp) in enumerate(sorted(pp, key=lambda q: q[1]["pivot"][0])):
@@ -1414,7 +1487,7 @@ if BOATS and pts:
         if node is None:
             continue
         props.append(dict(node=name, pivot=[round(c, 1) for c in bp["pivot"]], axis=[round(c, 3) for c in _thin_axis(vs)]))
-        log(f"boat: propeller {bp['src']} spins in node {name} at {', '.join(f'{c:.1f}' for c in bp['pivot'])} ({bp['how']})")
+        log(f"{VK}: propeller {bp['src']} spins in node {name} at {', '.join(f'{c:.1f}' for c in bp['pivot'])} ({bp['how']})")
     if props:
         push = [round(sum(p["pivot"][i] for p in props) / len(props), 1) for i in range(3)]
     else:
@@ -1422,14 +1495,82 @@ if BOATS and pts:
     info = dict(half_beam=round(half_beam, 1), half_length=round(half_length, 1), draft=draft,
                 hull_top=round(hull_top, 1), propeller=push,
                 seat=[round(v, 2) for v in seat], height=hi[2] - lo[2])
+    if CAR:
+        # each wheel in its node at its hub, named by where it is: WheelFL, WheelFR, WheelRL, WheelRR (more
+        # axles: WheelM1L...; twin tyres: WheelRL1, WheelRL2); the front ones steer, the rear ones hold
+        # the handbrake
+        ws = []
+        for w in WHEELS:
+            cs = [shift @ Vector((x, y, z)) for x in (w["lo"].x, w["hi"].x) for y in (w["lo"].y, w["hi"].y)
+                  for z in (w["lo"].z, w["hi"].z)]
+            e = [max(c[k] for c in cs) - min(c[k] for c in cs) for k in range(3)]
+            hub = Vector(tuple((max(c[k] for c in cs) + min(c[k] for c in cs)) / 2 for k in range(3)))
+            ws.append(dict(pid=w["pid"], hub=hub, radius=max(e[1], e[2]) / 2, width=e[0]))
+        ws.sort(key=lambda w: -w["hub"].y)
+        rows_, rmin = [], min(w["radius"] for w in ws)
+        for w in ws:
+            if rows_ and rows_[-1][-1]["hub"].y - w["hub"].y <= rmin:
+                rows_[-1].append(w)
+            else:
+                rows_.append([w])
+        if len(rows_) < 2:
+            fail("vehicle: its wheels are all side by side: it needs wheels at the front and at the back")
+        car_wheels = []
+        for ri, row in enumerate(rows_):
+            tag = "F" if ri == 0 else "R" if ri == len(rows_) - 1 else f"M{ri}"
+            sides = {"L": sorted([w for w in row if w["hub"].x < -0.25 * half_beam], key=lambda w: w["hub"].x),
+                     "R": sorted([w for w in row if w["hub"].x > 0.25 * half_beam], key=lambda w: -w["hub"].x),
+                     "": [w for w in row if abs(w["hub"].x) <= 0.25 * half_beam]}
+            for sd, lst in sides.items():
+                for k, w in enumerate(lst):
+                    name = f"Wheel{tag}{sd}" + (str(k + 1) if len(lst) > 1 else "")
+                    node, vs = _part_node(name, w["pid"], tuple(w["hub"]))
+                    if node is None:
+                        fail(f"vehicle: wheel {name} has no shape (are its parts in the Meshes table?)")
+                        continue
+                    car_wheels.append(dict(node=name, axle=0 if ri == 0 else 1, steers=ri == 0, handbrake=ri > 0,
+                                           radius=round(w["radius"] * 0.0142875, 3), width=round(w["width"] * 0.0142875, 3),
+                                           hub=[round(c, 1) for c in w["hub"]]))
+                    log(f"vehicle: {name} at {', '.join(f'{c:.1f}' for c in w['hub'])}: "
+                        f"{2 * w['radius'] / 70:.2f} m across, {w['width'] / 70:.2f} m wide"
+                        + (", steers" if ri == 0 else ", handbrake"))
+        # the lamps: headlamps in B21Veh_Lens (lit with the headlights), tail lamps in B21Veh_BrakeLens
+        lamps = []
+        for pid, nn in LENS_PIDS.items():
+            node, vs = _part_node(nn, pid, (0.0, 0.0, 0.0))
+            if node is not None and pid == 301:
+                for side in ([v for v in vs if v.x < 0], [v for v in vs if v.x >= 0]):
+                    if side:
+                        lamps.append([round(sum(v.x for v in side) / len(side), 1), round(max(v.y for v in side), 1),
+                                      round(sum(v.z for v in side) / len(side), 1)])
+        if not lamps:                                  # the beam from the front corners
+            zl = round(lo[2] + 0.4 * (hi[2] - lo[2]), 1)
+            lamps = [[round(-0.6 * half_beam, 1), round(hi[1] - 2, 1), zl], [round(0.6 * half_beam, 1), round(hi[1] - 2, 1), zl]]
+        # the roof over the driver's head (they duck under it); a passenger beside them
+        tree = _boat_tree()
+        cush = seat[2] + SIT_DROP
+        hit = tree.ray_cast(Vector((seat[0], seat[1], cush + 20)), Vector((0, 0, 1)))
+        roof = round(hit[0].z - seat[2], 1) if hit[0] is not None and hit[0].z - cush < 90 else None
+        info = dict(car=True, wheels=car_wheels, lamps=lamps, seat=[round(v, 2) for v in seat],
+                    half_beam=round(half_beam, 1), half_length=round(half_length, 1), height=round(hi[2] - lo[2], 1))
+        if roof:
+            info["roof"] = roof
+        if abs(seat[0]) > 8:
+            info["passenger"] = [round(-2 * seat[0] * 0.0142875, 3), 0.0, 0.0]
     if steering:
         info["steering"] = steering
     if props:
         info["propeller_spin"] = props
     with open(os.path.join(bdir, "forge_boat.json"), "w") as f:
         json.dump({mkey: info}, f)
-    log(f"boat: {2 * half_length / 70:.2f} m long, {2 * half_beam / 70:.2f} m wide, draft {draft / 70:.2f} m "
-        "(how deep it sits); BoatWheelFL/FR/RL/RR nodes at the hull's corners")
+    if CAR:
+        log(f"vehicle: {2 * half_length / 70:.2f} m long, {2 * half_beam / 70:.2f} m wide, {(hi[2] - lo[2]) / 70:.2f} m "
+            f"tall; {len(info['wheels'])} wheels" + (f"; roof {info['roof']:.0f} units over the seat" if info.get("roof") else
+                                                       "; open top (no roof over the driver)")
+            + ("; a passenger seat beside the driver" if info.get("passenger") else ""))
+    else:
+        log(f"{VK}: {2 * half_length / 70:.2f} m long, {2 * half_beam / 70:.2f} m wide, draft {draft / 70:.2f} m "
+            "(how deep it sits); BoatWheelFL/FR/RL/RR nodes at the hull's corners")
 marker_objs = []
 for o in [o for o in objs if o.name.startswith("BSFurnitureMarkerNode")]:
     objs.remove(o)                             # old ones (e.g. imported from a nif) don't go along
@@ -2194,17 +2335,25 @@ if DOOR_REST and LEAF_COLS:
             fail(f"door collision {o.name}: {got}, expected animated (ACTIVE, keyframed, layer 2, "
                  "SYNC_ON_UPDATE) as vanilla doors")
 if BOATS:
-    _miss = [n for n in ("BoatWheelFL", "BoatWheelFR", "BoatWheelRL", "BoatWheelRR") if objs.get(n) is None]
+    try:
+        with open(os.path.join(BUILD, "_work", "forge_boat.json")) as _f:
+            _ci = json.load(_f).get(mkey, {})
+    except (OSError, ValueError):
+        _ci = {}
+    _wn = [w["node"] for w in _ci.get("wheels", [])] if CAR else ["BoatWheelFL", "BoatWheelFR", "BoatWheelRL", "BoatWheelRR"]
+    _miss = [n for n in _wn if objs.get(n) is None
+             or (CAR and not [c for c in objs[n].children if c.type == "MESH"])]
     if _miss:
-        fail(f"boat: {', '.join(_miss)} missing from the nif")
+        fail(f"{VK}: {', '.join(_miss)} missing from the nif")
     _bc = [o for o in objs if o.get("pynRigidBody")]
     for o in _bc:
         rb, gp = o.rigid_body, getattr(o, "pyn_fo4phys", None)
         if not rb or rb.type != "ACTIVE" or not rb.kinematic or (gp and gp.filter_hex != "2"):
-            fail(f"boat: collision {o.name} isn't a moving body on the ANIMSTATIC layer "
+            fail(f"{VK}: collision {o.name} isn't a moving body on the ANIMSTATIC layer "
                  f"({rb.type if rb else None}, keyframed {rb.kinematic if rb else None}, layer {gp.filter_hex if gp else '?'})")
     if not _miss and _bc and not errors:
-        log("boat: BoatWheel nodes and a moving ANIMSTATIC collision in the nif")
+        log(f"{VK}: " + (f"wheel nodes {', '.join(_wn)} with their tyres under them" if CAR else "BoatWheel nodes")
+            + " and a moving ANIMSTATIC collision in the nif")
         try:
             with open(os.path.join(BUILD, "_work", "forge_boat.json")) as _f:
                 _bi = json.load(_f).get(mkey, {})
@@ -2213,9 +2362,10 @@ if BOATS:
         for _nn in ([_bi["steering"]["node"]] if _bi.get("steering") else []) + [p["node"] for p in _bi.get("propeller_spin", [])]:
             _no = objs.get(_nn)
             if _no is None or not [c for c in _no.children if c.type == "MESH"]:
-                fail(f"boat: node {_nn} missing in the nif, or nothing under it")
+                fail(f"{VK}: node {_nn} missing in the nif, or nothing under it")
         if _bi.get("steering") or _bi.get("propeller_spin"):
-            log("boat: steering wheel and propeller nodes in the nif, with their parts under them")
+            log(f"{VK}: " + ("steering wheel node" if CAR else "steering wheel and propeller nodes")
+                + " in the nif, with their parts under them")
 if col is not None:
     c = [o for o in objs if o.get("pynRigidBody")]
     if not c:

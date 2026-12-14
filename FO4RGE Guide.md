@@ -152,7 +152,8 @@ Set **Type** for each row in the Objects section.
 | **light** | a lamp that lights its surroundings | Powered, Mount, Light colour, Range, Brightness |
 | **switch** | a wall power switch | Moving part, Switch angle |
 | **door** | opens and closes | see [section 8](#8-doors) |
-| **boat** | a boat you can drive, with Fusion Vehicles | Bow, Top speed, Mass, Fuel, Hull top: see [Boats](#boats) |
+| **boat** | a boat you can drive, with Fusion Vehicles | Front, Top speed, Mass, Fuel, Hull top: see [Boats](#boats) |
+| **vehicle** | a car or truck you can drive, with Fusion Vehicles | Front, Length, Top speed, Mass, Fuel: see [Vehicles](#vehicles) |
 
 Every object also has a **Name in game**, a **Menu text** (shown when it's selected in the workshop), **Needs perks** (e.g. `LocalLeader01`), **Gives** (e.g. `Defense 2, Water 3`; also Food, Power, Happiness, Beds. A static that gives something is built as a vanilla-style resource object, an activator with the workshop script, because only those count in the settlement) and the plugin's **Recipe cost** (e.g. `c_Steel 10`).
 
@@ -191,7 +192,7 @@ A boat is made drivable with **Fusion Vehicles** ([github.com/Bryant-21/b21_vehi
 
 Settings:
 
-- **Bow:** which way the front points in your blend. Empty = found by itself: along the longest side, away from a part named Outboard, Motor or Engine. The log says what it found.
+- **Front:** which way the bow points in your blend. Empty = found by itself: along the longest side, away from a part named Outboard, Motor or Engine. The log says what it found.
 - **Top speed (km/h):** empty = 50.
 - **Mass (kg):** empty = worked out from the deck's size.
 - **Fuel:** coolant (default), oil, fusion_core, or none.
@@ -202,6 +203,26 @@ FO4RGE finds the driver's seat by looking down the middle of the boat, a little 
 **Steering wheel and propellers that move:** give the steering wheel's mesh a name with *Wheel*, *Steering* or *Helm* in it, and each propeller's a name with *Prop* or *Screw* in it, and list them in the Meshes table. FO4RGE puts each one in its own node (`SteeringWheel`, `B21Veh_Propeller`, or `B21Veh_PropellerL` and `B21Veh_PropellerR` for twin outboards) and adds them to the catalog. Fusion Vehicles then turns the wheel as you steer, with the driver's hands on the rim, and spins the propellers as you drive. Each part turns about its origin, so in Blender set the origin at the wheel's hub and at each propeller's hub (Object > Set Origin > Origin to 3D Cursor). Without one, FO4RGE uses the middle of the part.
 
 To fine-tune how it handles (turning, thrust, draft), edit the catalog file; its settings are explained in Fusion Vehicles' [vehicle reference](https://github.com/Bryant-21/b21_vehicles/blob/main/docs/CUSTOM_VEHICLES.md). FO4RGE writes it again on every build, so changes you make there are replaced by the next build. (Don't copy it under another name: two catalogs listing the same boat clash.)
+
+### Vehicles
+
+Cars, trucks, buggies and anything else that drives on three or more wheels work the same way as boats, with Fusion Vehicles and F4SE. Pick the type **vehicle**. FO4RGE finds the wheels and turns your model into what Fusion Vehicles' guide asks for:
+
+- **The wheels:** parts named *Wheel*, *Tire*, *Tyre* or *Rim* (objects, or faces with a material so named) are cut out, one wheel per tyre, with anything inside it (hub, bolts) turning with it. All four wheels in one object is fine. Each goes in its own node at its hub: `WheelFL`, `WheelFR`, `WheelRL`, `WheelRR` (front left, front right, rear left, rear right; a middle axle is `WheelM1L`... and twin tyres `WheelRL1`, `WheelRL2`). The front wheels steer; the rear ones hold the handbrake. With nothing named like a wheel, FO4RGE takes the round parts standing on the ground for the tyres.
+- **The body:** the origin on the ground under the middle; a collision that is one convex hull of the body above the axles, as Fusion Vehicles asks (the wheels carry it, and nothing low scrapes the ground).
+- **The driver:** the steering wheel (a part named *Steering*) in its own node, turning as you steer with the driver's hands on it. The driver sits behind it, on the cushion FO4RGE finds there. Put an empty named **Seat** on the cushion to choose yourself. A passenger seat goes beside the driver, and the driver ducks under the roof if there is one.
+- **The lamps:** parts named *Headlight* or *Headlamp* light up with the headlights (R in game), and parts named *Taillight* or *Brake light* light up red with the handbrake. The headlight beams start from the headlamps.
+- **The catalog:** wheels, suspension, weight, top speed, headlights and the sounds of Fusion Vehicles' sedan. Your skins become paint jobs in Customize.
+
+Settings:
+
+- **Front:** which way the front points in your blend. Empty = found by itself: where parts named Front, Hood, Grille, Windshield or Headlight are, away from Rear, Trunk, Tail or Exhaust; else the side of the middle the steering wheel is on. The log says what it found.
+- **Length (m):** how long it is in game. Empty = its size in your blend, taken as metres (most models are made in metres); a model of an odd size becomes 4.5 m, a car's length.
+- **Top speed (km/h):** empty = 110.
+- **Mass (kg):** empty = worked out from its size (a sedan is about 1800).
+- **Fuel:** fusion_core (default, as Fusion Vehicles' cars), coolant, oil, or none.
+
+Not supported yet: motorbikes and bicycles (two wheels in a line lean into turns, which needs the model built round a lean node), tank tracks and turrets.
 
 ## 8. Doors
 

@@ -81,7 +81,7 @@ def collect(cfg, pdir, tools, own_plugin=True):
             need(path("F4SE\\Plugins\\RobCo_Patcher\\Formlist", _plugin.ini_name(dict(cfg, plugin=pc))),
                  "RobCo Patcher ini")
         # boats: Fusion Vehicles' catalog, which makes them drivable
-        if any(ob.get("type") == "boat" for ob in pc.get("objects", [])):
+        if any(ob.get("type") in ("boat", "vehicle") for ob in pc.get("objects", [])):
             need(path("F4SE\\Plugins\\B21_Vehicles", _plugin.boat_catalog_name(dict(cfg, plugin=pc))),
                  "Fusion Vehicles catalog (build the Plugin step)")
     # meshes
@@ -380,9 +380,11 @@ def run(cfg, pdir, tools):
         return 1
 
     req = list(pk.get("requires", []))
-    if pc and any(ob.get("type") == "boat" for ob in pc.get("objects", [])) and \
+    if pc and any(ob.get("type") in ("boat", "vehicle") for ob in pc.get("objects", [])) and \
             not any("fusion vehicles" in str(x).lower() for x in req):
-        req += ["Fusion Vehicles (makes the boats drivable): https://github.com/Bryant-21/b21_vehicles",
+        what = " and ".join(w for t, w in (("vehicle", "vehicles"), ("boat", "boats"))
+                            if any(ob.get("type") == t for ob in pc.get("objects", [])))
+        req += [f"Fusion Vehicles (makes the {what} drivable): https://github.com/Bryant-21/b21_vehicles",
                 "F4SE (Fallout 4 Script Extender), which Fusion Vehicles needs"]
     lines = [base, "=" * len(base), ""]
     if pk.get("description"):

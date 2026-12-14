@@ -46,7 +46,7 @@ class T:
 
 MENUS = ["Decorations", "Furniture", "Structures", "Power", "Defense", "Resources", "Crafting"]
 BLENDS = ["", "none", "standard", "additive", "multiplicative"]
-TYPES = ["static", "container", "furniture", "bed", "light", "switch", "door", "boat"]
+TYPES = ["static", "container", "furniture", "bed", "light", "switch", "door", "boat", "vehicle"]
 
 SECTIONS = [
     ("Mod", "Name, version and what the mod page says.", [
@@ -281,19 +281,24 @@ SECTIONS = [
             F("facing", "Facing", "choice", choices=["-Y", "+Y", "+X", "-X"], width=6,
               help="furniture: the side people sit facing out of; beds: the head end (pillow side). "
                    "-Y = the side you see in Blender's Front view, +Y = the back", types=["furniture", "bed"]),
-            F("bow", "Bow", "choice", choices=["", "-Y", "+Y", "+X", "-X"], width=5,
-              help="boats: which way the front of the boat points in your blend (-Y = towards you in "
-                   "Blender's Front view). Empty = found by itself: along the longest side, away from a part "
-                   "named Outboard, Motor or Engine. The driver sits on an empty named Seat (or Helm) in your "
-                   "blend, else in the middle, a little behind centre", types=["boat"]),
+            F("bow", "Front", "choice", choices=["", "-Y", "+Y", "+X", "-X"], width=5,
+              help="boats and vehicles: which way the front points in your blend (-Y = towards you in "
+                   "Blender's Front view). Empty = found by itself: a boat's bow is away from a part named "
+                   "Outboard, Motor or Engine; a vehicle's front is where parts named Front, Hood, Grille or "
+                   "Headlight are (and Rear, Trunk, Exhaust aren't), else the side its steering wheel is on. "
+                   "The driver sits on an empty named Seat in your blend if there is one", types=["boat", "vehicle"]),
+            F("length", "Length (m)", width=6,
+              help="vehicles: how long it is in game, in metres (a car is 4 to 5); empty = its size in your "
+                   "blend if that's a believable vehicle, else 4.5", types=["vehicle"]),
             F("top_speed", "Top speed (km/h)", width=7,
-              help="boats: the fastest it goes, in km/h; empty = 50 (Fusion Vehicles' jet boat does 70, "
-                   "the fishing boat 30)", types=["boat"]),
+              help="the fastest it goes, in km/h; empty = 50 for a boat (Fusion Vehicles' jet boat does 70, "
+                   "the fishing boat 30), 110 for a vehicle (the sedan does 125)", types=["boat", "vehicle"]),
             F("mass", "Mass (kg)", width=7,
-              help="boats: its weight in kilograms; empty = worked out from its size", types=["boat"]),
+              help="its weight in kilograms; empty = worked out from its size (a sedan is about 1800)",
+              types=["boat", "vehicle"]),
             F("fuel", "Fuel", "choice", choices=["", "none", "coolant", "oil", "fusion_core"], width=9,
-              help="boats: what its engine burns (the player carries it); empty = coolant, as Fusion "
-                   "Vehicles' boats; none = runs on nothing", types=["boat"]),
+              help="what its engine burns (the player carries it); empty = coolant for a boat, fusion "
+                   "cores for a vehicle, as Fusion Vehicles' own; none = runs on nothing", types=["boat", "vehicle"]),
             F("hull_top", "Hull top (m)", width=6,
               help="boats: how high above the keel the hull's collision goes, in metres; empty = found by "
                    "itself, at the widest part of the hull (the gunwale or the tubes). Cabins, consoles and "
@@ -302,7 +307,8 @@ SECTIONS = [
         help="static = scenery; container = you can store items in it; furniture = you can sit on it; "
              "bed = you and settlers can sleep in it; light = a lamp that lights up its surroundings; "
              "switch = a wall power switch: wire it between a generator and what it powers; "
-             "door = opens and closes (swinging, sliding, lifting or a garage door)"),
+             "door = opens and closes (swinging, sliding, lifting or a garage door); "
+             "boat = a boat you can drive; vehicle = a car or truck you can drive (both need Fusion Vehicles)"),
     ]),
 ]
 
