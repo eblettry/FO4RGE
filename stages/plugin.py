@@ -106,13 +106,18 @@ def merge_target(cfg, pdir):
                 opc = tomllib.load(f).get("plugin", {})
         except Exception:
             continue
-        if str(opc.get("file", "")).lower() == os.path.basename(t).lower() and opc.get("start_from") \
-                and not opc.get("merge_into"):
-            own = os.path.join(pdir, opc["start_from"])
+        if str(opc.get("file", "")).lower() == os.path.basename(t).lower() and not opc.get("merge_into"):
+            # its copy (Plugin to update), else the plugin its last build made
+            own = os.path.join(pdir, opc["start_from"]) if opc.get("start_from") else ""
+            if not os.path.isfile(own):
+                own = os.path.join(pdir, "build", os.path.splitext(os.path.basename(tf))[0], "Data",
+                                   os.path.basename(t))
             if os.path.isfile(own) and os.path.normcase(os.path.abspath(own)) != os.path.normcase(os.path.abspath(t)):
                 if not getattr(merge_target, "said", False):
                     print(f"[plugin] {os.path.basename(t)} is built by your project {os.path.basename(tf)}: "
-                          f"adding to its copy {own}, so its next build keeps these objects")
+                          f"adding to its copy {own}" + (", so its next build keeps these objects"
+                          if opc.get("start_from") else " (the one its last build made: it has no Plugin to "
+                          "update, so its next build won't keep these objects; build this project again after it)"))
                     merge_target.said = True
                 t = own
             break
@@ -745,7 +750,8 @@ def run(cfg, pdir, tools, script_only=False):
     source = os.path.join(pdir, pc["start_from"]) if pc.get("start_from") else ""
     if target:
         if not os.path.isfile(target):
-            print(f"[plugin] !! the plugin to add to isn't there: {target}")
+            print(f"[plugin] !! the plugin to add to isn't there: {target}. If another of your projects "
+                  "builds it, build that one first, or type just the plugin's file name in Add to existing plugin")
             return 1
         # start from a copy (the plugin itself may be the one in Data, which is moved aside below);
         # a backup of it, as it was, goes in build\_work\backups (the last 10 are kept)
