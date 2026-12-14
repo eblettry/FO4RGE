@@ -49,6 +49,7 @@ def run(cfg, pdir, tools):
         p = p[len("materials\\"):] if p.startswith("materials\\") else p
         return p[:-5] if p.endswith(".bgsm") else p
     glow_keys = {key(sh["material"]) for sh in cfg.get("nif", {}).get("shapes", []) if sh.get("glow")}
+    glow_keep = {key(sh["material"]) for sh in cfg.get("nif", {}).get("shapes", []) if sh.get("glow") and sh.get("glow_keep")}
     glow_power = {}
     for sh in cfg.get("nif", {}).get("shapes", []):
         if sh.get("glow"):
@@ -125,6 +126,7 @@ def run(cfg, pdir, tools):
         if k in glow_keys:
             g = dict(st, name=st["name"] + "_glow", bgsm=dict(st.get("bgsm", {})))
             g["glow_strength"] = glow_power.get(k) or st.get("glow_strength") or 20.0
+            g["glow_keep"] = k in glow_keep
             if vg is None:
                 vg = vanilla_glow() or False
             if vg:
@@ -192,7 +194,14 @@ def run(cfg, pdir, tools):
             m["DiffuseTexture"] = d_base + "_d.dds"
             m["NormalTexture"] = ns_base + "_n.dds"
             m["SmoothSpecTexture"] = ns_base + "_s.dds"
-            if st.get("glow_tex"):
+            if st.get("glow_tex") and st.get("glow_keep"):
+                # screens and gauges: the colour texture is also the glow map, so they glow in their own colours
+                m["GlowTexture"] = d_base + "_d.dds"
+                m["EmittanceMult"] = float(st.get("glow_strength", 20.0))
+                m["EmittanceColor"] = [1.0, 1.0, 1.0]
+                m["Glowmap"] = True
+                m["EmitEnabled"] = True
+            elif st.get("glow_tex"):
                 m["GlowTexture"] = st["glow_tex"]
                 gp = os.path.join(cfg["_build"], "Data", "Textures", *st["glow_tex"].split("\\"))
                 os.makedirs(os.path.dirname(gp), exist_ok=True)

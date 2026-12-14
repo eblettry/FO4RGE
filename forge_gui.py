@@ -92,6 +92,9 @@ SECTIONS = [
               help="lights: this part glows (bulb, tube, lampshade); it gets its own <material>_glow.bgsm"),
             F("glow_strength", "Glow strength", "float", width=8,
               help="how bright a Glow part is; empty = 20 (about like vanilla lights). Lower is dimmer"),
+            F("glow_keep", "Glow keeps texture", "bool", default=False,
+              help="screens, gauges, signs: the part glows in its own texture's colours (bright parts glow, "
+                   "dark parts stay dark). Off: it glows plain white, like a bulb. Use a low Glow strength, e.g. 1.5"),
             F("collision", "In auto collision", "bool", default=True),
         ], help="each Blender mesh that goes in the .nif, one material each"),
     ]),

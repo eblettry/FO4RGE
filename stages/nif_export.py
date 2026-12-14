@@ -823,7 +823,11 @@ for sh in SHAPES:
                 .replace("CAST_SHADOWS | ", "")
         if have_pyn:
             m.pyn_shader.Shader_Flags_2 = FLAGS2 + " | GLOW_MAP"
-        if tex:
+        if tex and sh.get("glow_keep"):
+            m["BSShaderTextureSet_Glow"] = tex + "_d.dds"           # glows in its own colours
+            m["BSShaderTextureSet_Diffuse"] = tex + "_d.dds"
+            rgb = (1.0, 1.0, 1.0)
+        elif tex:
             m["BSShaderTextureSet_Glow"] = tex + "_g.dds"
             m["BSShaderTextureSet_Diffuse"] = tex + "_glow_d.dds"   # plain light colour (materials stage)
         bsdf = next((nd for nd in m.node_tree.nodes if nd.type == "BSDF_PRINCIPLED"), None)
@@ -1135,6 +1139,59 @@ if furn and pts:
                    "_auto": [mkey] if not seat_objs else []}, f)
 elif furn:
     fail("furniture: nothing to put seats on")
+SIT_DROP = 30.0     # a seated character's seat is this far above the chair marker (vanilla chairs, the vehicles' seats)
+
+
+def _find_boat_seat(half_length, hull_top):
+    """the driver's marker: looks down the boat's middle for a seat (an upward surface 20 to 60 units over the
+    deck), starting a little behind centre; the marker goes SIT_DROP under the cushion, as for a chair"""
+    from mathutils.bvhtree import BVHTree
+    from mathutils import Vector
+    V, P = [], []
+    for n in wanted:
+        me = objs[n].data
+        b = len(V)
+        V += [v.co.copy() for v in me.vertices]
+        P += [[b + i for i in pg.vertices] for pg in me.polygons]
+    if not P:
+        return (0.0, round(-0.2 * half_length, 1), round(0.4 * hull_top, 1))
+    tree = BVHTree.FromPolygons(V, P)
+    top = max(v.z for v in V) + 10
+
+    def ups(x, y):
+        """the upward-facing surfaces straight under (x, y), top first"""
+        out, z = [], top
+        for _ in range(40):
+            hit = tree.ray_cast(Vector((x, y, z)), Vector((0, 0, -1)))
+            if hit[0] is None:
+                break
+            if hit[1].z > 0.5:
+                out.append(hit[0].z)
+            z = hit[0].z - 0.05
+        return out
+
+    y0 = -0.2 * half_length
+    for k in range(0, 41):                       # from the guess outwards, behind it first
+        y = y0 - (k + 1) // 2 * 0.02 * half_length * (1 if k % 2 else -1)
+        hs = ups(0.0, y)
+        if len(hs) < 2:
+            continue
+        deck = min(h for h in hs if h > 0.05 * hull_top) if any(h > 0.05 * hull_top for h in hs) else hs[-1]
+        seats = [h for h in hs if 20 <= h - deck <= 60]
+        if seats:
+            s = max(seats)
+            seat = (0.0, round(y, 1), round(s - SIT_DROP, 1))
+            log(f"boat: the driver sits on the seat at {seat[0]:.1f}, {seat[1]:.1f} (cushion {s:.1f}, deck {deck:.1f}, "
+                f"marker {seat[2]:.1f}); add an empty named Seat in Blender to place them yourself")
+            return seat
+    hs = ups(0.0, y0)
+    deck = hs[-1] if hs else 0.4 * hull_top - 15
+    seat = (0.0, round(y0, 1), round(deck + 15, 1))
+    log(f"boat: no seat found down the middle; the driver sits at {seat[0]:.1f}, {seat[1]:.1f}, {seat[2]:.1f}, as on a "
+        "chair standing on the deck; add an empty named Seat in Blender, at the seat, to place them yourself")
+    return seat
+
+
 boat_objs = []
 if BOATS and pts:
     bob = BOATS[0]
@@ -1148,12 +1205,11 @@ if BOATS and pts:
                      and re.match(r"^(seat|helm|driver)([ ._-]?\d+)?$", o.name, re.I)), key=lambda o: o.name)
     if seat_e:
         sp = (shift @ seat_e[0].matrix_world).translation
-        seat = (sp.x, sp.y, sp.z)
-        log(f"boat: the driver sits at your {seat_e[0].name} empty: {seat[0]:.1f}, {seat[1]:.1f}, {seat[2]:.1f}")
+        seat = (sp.x, sp.y, sp.z - SIT_DROP)
+        log(f"boat: the driver sits on your {seat_e[0].name} empty (put it on the cushion): marker {seat[0]:.1f}, "
+            f"{seat[1]:.1f}, {seat[2]:.1f}")
     else:
-        seat = (0.0, round(-0.2 * half_length, 1), round(0.4 * hull_top, 1))
-        log(f"boat: the driver sits at {seat[0]:.1f}, {seat[1]:.1f}, {seat[2]:.1f} (in the middle, a little behind "
-            "centre); add an empty named Seat in Blender, at the seat, to place them yourself")
+        seat = _find_boat_seat(half_length, hull_top)
     markers = [(seat[0], seat[1], seat[2], 0.0)]          # facing the bow
     bdir = os.path.join(BUILD, "_work")
     os.makedirs(bdir, exist_ok=True)
