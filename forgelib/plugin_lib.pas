@@ -5,6 +5,7 @@ unit ForgePlugin;
 
 var
   plugin, kw, menuList, subList: IInterface;
+  tabShared: boolean;
   placeKind, placeFile, placeHex, placeLabel: string;
   robcoSL, logSL, compNames, compCounts, seatX, seatY, seatZ, seatH, perkList, propAV, propVal: TStringList;
   problems: integer;
@@ -1290,10 +1291,51 @@ begin
   placeKind := kind; placeFile := fileName; placeHex := hex; placeLabel := lbl;
 end;
 
+// a duplicate tab keyword: it and the tab icons tagged with it go
+procedure DropTab(t: IInterface);
+var
+  g, a, kws: IInterface;
+  i, j: integer;
+begin
+  g := GroupBySignature(plugin, 'ARTO');
+  for i := ElementCount(g) - 1 downto 0 do begin
+    a := ElementByIndex(g, i);
+    kws := ElementByPath(a, 'KWDA');
+    for j := 0 to ElementCount(kws) - 1 do
+      if Assigned(LinksTo(ElementByIndex(kws, j))) and (FormID(LinksTo(ElementByIndex(kws, j))) = FormID(t)) then begin
+        Say('removed tab icon ' + EditorID(a) + ' (of the duplicate tab)');
+        Remove(a);
+        Break;
+      end;
+  end;
+  Say('removed tab ' + EditorID(t) + ': a second tab of the same name');
+  Remove(t);
+end;
+
+// a tab of this name already in the plugin (another project added to it made it): Nil if none
+function TabNamed(nm: string; notThis: IInterface): IInterface;
+var
+  g, r: IInterface;
+  i: integer;
+begin
+  Result := nil;
+  g := GroupBySignature(plugin, 'KYWD');
+  for i := 0 to ElementCount(g) - 1 do begin
+    r := ElementByIndex(g, i);
+    if Assigned(notThis) and (FormID(r) = FormID(notThis)) then Continue;
+    if SameText(GetElementEditValues(r, 'TNAM'), 'Recipe Filter') and
+       SameText(Trim(GetElementEditValues(r, 'FULL')), Trim(nm)) then begin
+      Result := r;
+      Exit;
+    end;
+  end;
+end;
+
 procedure MakeTab(edid, nm, menuName: string);
 var
   c: IInterface;
 begin
+  tabShared := False;
   if placeKind = 'category' then begin
     c := FindPlaced('KYWD', placeFile, placeHex);
     if not Assigned(c) then begin
@@ -1308,6 +1350,15 @@ begin
     Exit;
   end;
   kw := Own('KYWD', edid);
+  c := TabNamed(nm, kw);
+  if Assigned(c) then begin                 // the same tab as the plugin's other objects: one tab, not two
+    if Assigned(kw) then DropTab(kw);       // this project's own copy of it, from an earlier build
+    kw := c;
+    tabShared := True;
+    Say('tab "' + nm + '" is already in this plugin (' + EditorID(kw) + ' id ' + LocalHex(kw) +
+        '): these objects go in it too');
+    Exit;
+  end;
   if not Assigned(kw) then kw := NewRec('KYWD', edid);
   if not Assigned(ElementByPath(kw, 'FULL')) then Add(kw, 'FULL', True);
   SetElementEditValues(kw, 'FULL', nm);
@@ -1451,6 +1502,7 @@ end;
 procedure MakeTabIcon(edid, mesh: string);
 begin
   if placeKind = 'category' then Exit;          // an existing category keeps its own icon
+  if tabShared then Exit;                       // a shared tab keeps the icon it has
   if Assigned(MakeArt(edid, mesh, '', True)) then Say('tab icon ' + edid + ' -> ' + mesh);
 end;
 
@@ -1562,6 +1614,17 @@ procedure WriteIni(dir, fileName: string);
 var
   sl: TStringList;
 begin
+  if tabShared then begin                    // the tab's own project's ini puts it in the menu already
+    sl := TStringList.Create;
+    try
+      sl.Add('; the tab ' + EditorID(kw) + ' is shared: the ini of the project that made it puts it in the menu');
+      ForceDirectories(dir);
+      sl.SaveToFile(dir + fileName);
+    finally
+      sl.Free;
+    end;
+    Exit;
+  end;
   if not (Assigned(menuList) and Assigned(kw)) then Exit;
   sl := TStringList.Create;
   try
