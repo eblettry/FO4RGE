@@ -378,7 +378,75 @@ if DOORS:
     log(f"door: {len(LEAVES)} leaf/leaves: " + "; ".join(", ".join(sorted(l)) for l in LEAVES)
         + (f"; fixed frame: {', '.join(fr)}" if fr else "; no fixed frame")
         + ". Origin at the bottom centre, as vanilla doors")
-shift = Matrix.Translation((dx, dy, dz)) @ Matrix.Scale(SCALE, 4) @ DOOR_ROT
+# Boats (Fusion Vehicles, github.com/Bryant-21/b21_vehicles): the bow along +Y, the origin under
+# the keel at the middle, BSX 706, the collision a hull-shaped body on the ANIMSTATIC layer (up to the
+# gunwale), four empty BoatWheel nodes at the hull's corners and one seat marker for the driver. The
+# plugin stage then makes the furniture record and the vehicle's catalog file from _work/forge_boat.json.
+BOATS = [ob for ob in cfg.get("plugin", {}).get("objects", [])
+         if ob.get("type") == "boat" and str(ob.get("model", "")).replace("/", "\\").lower() == _mkey]
+BOAT_ROT = Matrix.Identity(4)
+BOAT_ZCUT = None                              # world z of the hull's top: the collision stops there
+if BOATS:
+    bob = BOATS[0]
+    _meshes = [o for o in objs if o.type == "MESH" and o.visible_get()]
+    _bv = [o.matrix_world @ v.co for o in _meshes for v in o.data.vertices]
+    if not _bv:
+        fail("boat: nothing to make a boat of")
+    else:
+        _cx = (min(v.x for v in _bv) + max(v.x for v in _bv)) / 2
+        _cy = (min(v.y for v in _bv) + max(v.y for v in _bv)) / 2
+        _ex = max(v.x for v in _bv) - min(v.x for v in _bv)
+        _ey = max(v.y for v in _bv) - min(v.y for v in _bv)
+        bow = str(bob.get("bow", "") or "").strip().upper()
+        if bow and bow not in ("+Y", "-Y", "+X", "-X"):
+            fail(f"boat: Bow '{bow}': use +Y, -Y, +X or -X")
+            bow = ""
+        if not bow:
+            ax = 1 if _ey >= _ex else 0
+            motor = [o for o in _meshes if re.search(r"outboard|motor|engine|propel", o.name, re.I)
+                     or any(m and re.search(r"outboard|motor|engine|propel", m.name, re.I) for m in o.data.materials)]
+            mv = [o.matrix_world @ v.co for o in motor for v in o.data.vertices]
+            if mv:
+                mc = sum(v[ax] for v in mv) / len(mv)
+                stern = 1 if mc > (_cx, _cy)[ax] else -1
+                bow = ("-" if stern > 0 else "+") + "XY"[ax]
+                log(f"boat: the bow points {bow} in your blend (away from {', '.join(sorted(o.name for o in motor))}); "
+                    "set Bow if that's wrong")
+            else:
+                bow = "-" + "XY"[ax]
+                log(f"boat: no part named Outboard, Motor or Engine, so the bow is taken to point {bow} (towards "
+                    "you in Blender's Front view, along its longest side); set Bow if it's the other way")
+        BOAT_ROT = Matrix.Rotation(math.radians({"+Y": 0, "-Y": 180, "+X": 90, "-X": -90}[bow]), 4, "Z")
+        _rv = [BOAT_ROT @ v for v in _bv]
+        dx = -(min(v.x for v in _rv) + max(v.x for v in _rv)) / 2 * SCALE
+        dy = -(min(v.y for v in _rv) + max(v.y for v in _rv)) / 2 * SCALE
+        dz = -min(v.z for v in _rv) * SCALE
+        # the hull's top: set, else the top of the widest slice (the gunwale, or a RIB's tubes)
+        _z0, _z1 = min(v.z for v in _bv), max(v.z for v in _bv)
+        try:
+            _ht = float(bob.get("hull_top", "")) if str(bob.get("hull_top", "") or "").strip() else None
+        except ValueError:
+            fail(f"boat: Hull top '{bob.get('hull_top')}' isn't a number (metres)")
+            _ht = None
+        if _ht:
+            BOAT_ZCUT = _z0 + _ht * 70 / SCALE
+            log(f"boat: the hull's collision goes up to {_ht:.2f} m above the keel (Hull top)")
+        elif _z1 > _z0:
+            nb = 24
+            wid = [0.0] * nb
+            lo_ = [None] * nb
+            hi_ = [None] * nb
+            for v in _rv:
+                b = min(nb - 1, int((v.z - _z0) / (_z1 - _z0) * nb))
+                lo_[b] = v.x if lo_[b] is None else min(lo_[b], v.x)
+                hi_[b] = v.x if hi_[b] is None else max(hi_[b], v.x)
+            wid = [(hi_[b] - lo_[b]) if lo_[b] is not None else 0.0 for b in range(nb)]
+            top = max(b for b in range(nb) if wid[b] >= 0.95 * max(wid))
+            BOAT_ZCUT = _z0 + (top + 1) * (_z1 - _z0) / nb
+            log(f"boat: the hull's collision goes up to {(BOAT_ZCUT - _z0) * SCALE / 70:.2f} m above the keel, "
+                "the top of its widest part; what's above (consoles, seats, masts) is left out of it. Set "
+                "Hull top to change")
+shift = Matrix.Translation((dx, dy, dz)) @ Matrix.Scale(SCALE, 4) @ DOOR_ROT @ BOAT_ROT
 if SCALE != 1.0:
     log(f"scale x{SCALE:g}")
 
@@ -459,7 +527,32 @@ if COL_NAME == "auto":
         simple = bpy.data.meshes.new_from_object(col_obj.evaluated_get(dg))
         col_obj.modifiers.clear()
         col_obj.data = simple
-    if COL_NAME:
+    if COL_NAME and BOATS:
+        # a boat's body is one convex hull of the hull up to its top, as Fusion Vehicles asks: a mesh
+        # collision can't move
+        def _hull(cos):
+            hb = bmesh.new()
+            for co in cos:
+                hb.verts.new(co)
+            res = bmesh.ops.convex_hull(hb, input=list(hb.verts))
+            gone = list(dict.fromkeys(g for g in res["geom_interior"] + res["geom_unused"]
+                                      if isinstance(g, bmesh.types.BMVert)))
+            if gone:
+                bmesh.ops.delete(hb, geom=gone, context="VERTS")
+            return hb
+        cos = [v.co.copy() for v in col_obj.data.vertices if BOAT_ZCUT is None or v.co.z <= BOAT_ZCUT + 1e-6]
+        hb = _hull(cos)
+        if len(hb.verts) > 120:              # thinned out, then hulled again: Havok wants a small hull
+            step = len(hb.verts) / 120
+            cos = [v.co.copy() for i, v in enumerate(hb.verts) if int(i / step) != int((i - 1) / step) or i == 0]
+            hb.free()
+            hb = _hull(cos)
+        hme = bpy.data.meshes.new(COL_NAME)
+        hb.to_mesh(hme)
+        hb.free()
+        col_obj.data = hme
+        log(f"boat: collision {COL_NAME}: one convex hull, {len(hme.vertices)} verts")
+    elif COL_NAME:
         log(f"auto collision {COL_NAME}: {len(col_obj.data.vertices)} verts, {len(col_obj.data.polygons)} faces")
     else:
         objs.remove(col_obj)
@@ -894,6 +987,10 @@ if bsx is None:
     bpy.context.scene.collection.objects.link(bsx)
 bsx.parent = root
 bsx.matrix_world = Matrix.Identity(4)
+if BOATS:                             # 706, as every Fusion Vehicles model
+    nif["bsx"] = "HAVOC | DYNAMIC | ARTICULATED | EXTERNAL_EMIT"
+    if not COL_NAME:
+        fail("boat: a boat needs a collision (set Collision to auto in the Model section)")
 if have_pyn:
     bsx.pyn_bsxflags.value = nif.get("bsx", "HAVOC | ARTICULATED")
     bsx.pyn_bsxflags.name = "BSX"     # PyNifly names the block from this; blank crashes its DLL
@@ -918,6 +1015,18 @@ if COL_NAME:
             with bpy.context.temp_override(object=col, active_object=col, selected_objects=[col]):
                 bpy.ops.rigidbody.object_add(type="PASSIVE")
         col.rigid_body.collision_shape = "MESH"
+        if BOATS:
+            # as Fusion Vehicles' own models: a keyframed body with a motion on the ANIMSTATIC layer (2);
+            # the vehicle plugin sets its mass from the catalog
+            col["pynCollisionShapeType"] = "polytope"
+            col.rigid_body.type = "ACTIVE"
+            col.rigid_body.kinematic = True
+            col.rigid_body.mass = 1000.0
+            try:
+                col.pyn_fo4phys.filter_hex = "2"
+            except AttributeError:
+                fail("this PyNifly can't set a collision's layer (update PyNifly)")
+            log("boat: collision on the ANIMSTATIC layer, a moving (keyframed) body")
         for c in list(root.constraints):
             root.constraints.remove(c)
         c = root.constraints.new("COPY_TRANSFORMS")
@@ -1007,6 +1116,46 @@ if furn and pts:
                    "_auto": [mkey] if not seat_objs else []}, f)
 elif furn:
     fail("furniture: nothing to put seats on")
+boat_objs = []
+if BOATS and pts:
+    bob = BOATS[0]
+    # measured in game units with the boat as it goes in the nif (bow +Y, keel at 0)
+    _hv = [p for p in pts if BOAT_ZCUT is None or p[2] <= (BOAT_ZCUT * SCALE + dz) + 1e-3]
+    hull_top = (BOAT_ZCUT * SCALE + dz) if BOAT_ZCUT is not None else hi[2]
+    half_beam = max(abs(p[0]) for p in _hv)
+    half_length = max(abs(p[1]) for p in _hv)
+    draft = max(8.0, round(0.35 * hull_top, 1))
+    seat_e = sorted((o for o in objs if o.type == "EMPTY"
+                     and re.match(r"^(seat|helm|driver)([ ._-]?\d+)?$", o.name, re.I)), key=lambda o: o.name)
+    if seat_e:
+        sp = (shift @ seat_e[0].matrix_world).translation
+        seat = (sp.x, sp.y, sp.z)
+        log(f"boat: the driver sits at your {seat_e[0].name} empty: {seat[0]:.1f}, {seat[1]:.1f}, {seat[2]:.1f}")
+    else:
+        seat = (0.0, round(-0.2 * half_length, 1), round(0.4 * hull_top, 1))
+        log(f"boat: the driver sits at {seat[0]:.1f}, {seat[1]:.1f}, {seat[2]:.1f} (in the middle, a little behind "
+            "centre); add an empty named Seat in Blender, at the seat, to place them yourself")
+    markers = [(seat[0], seat[1], seat[2], 0.0)]          # facing the bow
+    bdir = os.path.join(BUILD, "_work")
+    os.makedirs(bdir, exist_ok=True)
+    with open(os.path.join(bdir, "markers.json"), "w") as f:
+        json.dump({mkey: [[round(v, 3) for v in mk] for mk in markers], "_auto": []}, f)
+    # four empty wheel nodes at the hull's corners: boats have no wheels, but Fusion Vehicles needs them
+    for nm, sx, sy in (("BoatWheelFL", -1, 1), ("BoatWheelFR", 1, 1), ("BoatWheelRL", -1, -1), ("BoatWheelRR", 1, -1)):
+        o = objs.get(nm)
+        if o is not None:
+            objs.remove(o)
+        e = objs.new(nm, None)
+        bpy.context.scene.collection.objects.link(e)
+        e.location = (round(sx * 0.6 * half_beam, 1), round(sy * 0.6 * half_length, 1), round(draft, 1))
+        boat_objs.append(e)
+    info = dict(half_beam=round(half_beam, 1), half_length=round(half_length, 1), draft=draft,
+                hull_top=round(hull_top, 1), propeller=[0.0, round(lo[1] + 5, 1), 5.0],
+                seat=[round(v, 2) for v in seat], height=hi[2] - lo[2])
+    with open(os.path.join(bdir, "forge_boat.json"), "w") as f:
+        json.dump({mkey: info}, f)
+    log(f"boat: {2 * half_length / 70:.2f} m long, {2 * half_beam / 70:.2f} m wide, draft {draft / 70:.2f} m "
+        "(how deep it sits); BoatWheelFL/FR/RL/RR nodes at the hull's corners")
 marker_objs = []
 for o in [o for o in objs if o.name.startswith("BSFurnitureMarkerNode")]:
     objs.remove(o)                             # old ones (e.g. imported from a nif) don't go along
@@ -1018,9 +1167,9 @@ for i, (x, y, z, h) in enumerate(markers):
     fm.rotation_euler = (0.0, 0.0, h)
     if have_pyn and hasattr(fm, "pyn_furniture"):
         fm.pyn_furniture.animation_type = "SLEEP" if is_bed else "SIT"
-        fm.pyn_furniture.entry_points = "LEFT|RIGHT" if is_bed else "FRONT"
+        fm.pyn_furniture.entry_points = "LEFT|RIGHT" if is_bed else ("FRONT|BEHIND|RIGHT|LEFT" if BOATS else "FRONT")
     fm["AnimationType"] = "SLEEP" if is_bed else "SIT"     # older PyNifly versions read these
-    fm["EntryPoints"] = "LEFT|RIGHT" if is_bed else "FRONT"
+    fm["EntryPoints"] = "LEFT|RIGHT" if is_bed else ("FRONT|BEHIND|RIGHT|LEFT" if BOATS else "FRONT")
     marker_objs.append(fm)
 
 if errors:
@@ -1597,7 +1746,7 @@ if DOORS and LEAVES and not errors:
     SEQ_NAMES += ["Open", "Close"]
 
 BSX_WANT = bsx.pyn_bsxflags.value if have_pyn else nif.get("bsx", "HAVOC | ARTICULATED")
-export = [root, bsx] + [objs[n] for n in wanted] + ([col] if col else []) + marker_objs + light_objs + anim_objs
+export = [root, bsx] + [objs[n] for n in wanted] + ([col] if col else []) + marker_objs + light_objs + anim_objs + boat_objs
 # Everything exported goes straight into the scene, visible: PyNifly skips hidden objects, and
 # parts of your model can sit in hidden or excluded collections (your blend isn't changed).
 for o in export:
@@ -1708,6 +1857,18 @@ if DOOR_REST and LEAF_COLS:
         if got[:3] != ("ACTIVE", True, "2") or "SYNC_ON_UPDATE" not in str(got[3]):
             fail(f"door collision {o.name}: {got}, expected animated (ACTIVE, keyframed, layer 2, "
                  "SYNC_ON_UPDATE) as vanilla doors")
+if BOATS:
+    _miss = [n for n in ("BoatWheelFL", "BoatWheelFR", "BoatWheelRL", "BoatWheelRR") if objs.get(n) is None]
+    if _miss:
+        fail(f"boat: {', '.join(_miss)} missing from the nif")
+    _bc = [o for o in objs if o.get("pynRigidBody")]
+    for o in _bc:
+        rb, gp = o.rigid_body, getattr(o, "pyn_fo4phys", None)
+        if not rb or rb.type != "ACTIVE" or not rb.kinematic or (gp and gp.filter_hex != "2"):
+            fail(f"boat: collision {o.name} isn't a moving body on the ANIMSTATIC layer "
+                 f"({rb.type if rb else None}, keyframed {rb.kinematic if rb else None}, layer {gp.filter_hex if gp else '?'})")
+    if not _miss and _bc and not errors:
+        log("boat: BoatWheel nodes and a moving ANIMSTATIC collision in the nif")
 if col is not None:
     c = [o for o in objs if o.get("pynRigidBody")]
     if not c:

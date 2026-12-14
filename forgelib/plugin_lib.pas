@@ -1102,10 +1102,15 @@ begin
       if etypes = 0 then etypes := entry;
     end;
   end;
+  if mtype = 3 then begin                            // a vehicle (Fusion Vehicles): from every side
+    entry := 15;                                       // Front + Behind + Right + Left
+    etypes := 15;
+  end;
   lst := SizeList(rec, 'Marker Entry Points', 'FNPR', n);
   for i := 0 to n - 1 do begin
     e := ElementByIndex(lst, i);
-    SetElementNativeValues(e, 'Type', mtype);          // 1 Sit, 2 Lay
+    if mtype = 3 then SetElementNativeValues(e, 'Type', 1)
+    else SetElementNativeValues(e, 'Type', mtype);     // 1 Sit, 2 Lay
     SetElementNativeValues(e, 'Entry Points', entry);  // chairs: Front
   end;
   lst := SizeList(rec, 'SNAM', 'SNAM', n);
@@ -1127,6 +1132,21 @@ begin
   Say('furniture ' + edid + ' "' + GetElementEditValues(rec, 'FULL') + '" ' + model + ', ' + IntToStr(n) +
       what + GetElementEditValues(ElementByIndex(ElementByPath(rec, 'SNAM'), 0), 'Rotation Z') +
       ' deg, keyword "' + GetElementEditValues(ElementByIndex(ElementByPath(rec, 'SNAM'), 0), 'Keyword') + '"' + s);
+end;
+
+// ---------------------------------------------------------------- object IDs for other mods' files
+// FORGE-ID <signature> <EditorID> <object ID>: the FormID without its load-order digits, as
+// Fusion Vehicles' catalog names a record (MyMod.esp|000801)
+procedure SayID(sig, edid: string);
+var
+  rec: IInterface;
+begin
+  rec := Own(sig, edid);
+  if not Assigned(rec) then begin
+    Problem(sig + ' ' + edid + ' not found for its ID');
+    Exit;
+  end;
+  logSL.Add('FORGE-ID ' + sig + ' ' + edid + ' ' + IntToHex(FormID(rec) and $FFFFFF, 6));
 end;
 
 // ---------------------------------------------------------------- workshop tab

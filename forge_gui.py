@@ -46,7 +46,7 @@ class T:
 
 MENUS = ["Decorations", "Furniture", "Structures", "Power", "Defense", "Resources", "Crafting"]
 BLENDS = ["", "none", "standard", "additive", "multiplicative"]
-TYPES = ["static", "container", "furniture", "bed", "light", "switch", "door"]
+TYPES = ["static", "container", "furniture", "bed", "light", "switch", "door", "boat"]
 
 SECTIONS = [
     ("Mod", "Name, version and what the mod page says.", [
@@ -260,6 +260,23 @@ SECTIONS = [
             F("facing", "Facing", "choice", choices=["-Y", "+Y", "+X", "-X"], width=6,
               help="furniture: the side people sit facing out of; beds: the head end (pillow side). "
                    "-Y = the side you see in Blender's Front view, +Y = the back", types=["furniture", "bed"]),
+            F("bow", "Bow", "choice", choices=["", "-Y", "+Y", "+X", "-X"], width=5,
+              help="boats: which way the front of the boat points in your blend (-Y = towards you in "
+                   "Blender's Front view). Empty = found by itself: along the longest side, away from a part "
+                   "named Outboard, Motor or Engine. The driver sits on an empty named Seat (or Helm) in your "
+                   "blend, else in the middle, a little behind centre", types=["boat"]),
+            F("top_speed", "Top speed (km/h)", width=7,
+              help="boats: the fastest it goes, in km/h; empty = 50 (Fusion Vehicles' jet boat does 70, "
+                   "the fishing boat 30)", types=["boat"]),
+            F("mass", "Mass (kg)", width=7,
+              help="boats: its weight in kilograms; empty = worked out from its size", types=["boat"]),
+            F("fuel", "Fuel", "choice", choices=["", "none", "coolant", "oil", "fusion_core"], width=9,
+              help="boats: what its engine burns (the player carries it); empty = coolant, as Fusion "
+                   "Vehicles' boats; none = runs on nothing", types=["boat"]),
+            F("hull_top", "Hull top (m)", width=6,
+              help="boats: how high above the keel the hull's collision goes, in metres; empty = found by "
+                   "itself, at the widest part of the hull (the gunwale or the tubes). Cabins, consoles and "
+                   "masts above it are left out, as Fusion Vehicles asks", types=["boat"]),
         ], new={"type": "static", "skin": ""},
         help="static = scenery; container = you can store items in it; furniture = you can sit on it; "
              "bed = you and settlers can sleep in it; light = a lamp that lights up its surroundings; "

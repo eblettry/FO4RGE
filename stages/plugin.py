@@ -20,7 +20,7 @@ def q(s):
     return "'" + str(s).replace("'", "''") + "'"
 
 
-SIGS = {"static": "STAT", "container": "CONT", "furniture": "FURN", "bed": "FURN", "light": "LIGH", "switch": "ACTI", "door": "DOOR"}
+SIGS = {"static": "STAT", "container": "CONT", "furniture": "FURN", "bed": "FURN", "light": "LIGH", "switch": "ACTI", "door": "DOOR", "boat": "FURN"}
 LIGHT_COLOURS = {"warm": (255, 210, 160), "white": (255, 250, 240), "cool": (205, 225, 255),
                  "yellow": (255, 230, 120), "red": (255, 60, 40), "green": (90, 255, 110), "blue": (90, 140, 255)}
 
@@ -163,6 +163,108 @@ def ini_name(cfg):
     return stem + ".ini"
 
 
+def boat_catalog_name(cfg):
+    """Fusion Vehicles' catalog file of this project's boats, in Data\\F4SE\\Plugins\\B21_Vehicles:
+    named after the plugin (and the project, when it shares a plugin), never like one of Fusion
+    Vehicles' own files (Coupe.json...), which it would replace"""
+    stem = os.path.splitext(cfg["plugin"]["file"])[0]
+    if cfg.get("_merge_into") or cfg["plugin"].get("merge_into"):
+        proj = os.path.basename(os.path.normpath(cfg.get("_build", ""))) or "forge"
+        return f"FO4RGE_{stem}_{proj}.json"
+    return f"FO4RGE_{stem}.json"
+
+
+FUEL = {"": "coolant", "coolant": "coolant", "oil": "oil", "fusion_core": "fusion_core", "fusion core": "fusion_core"}
+
+
+def write_boat_catalog(cfg, result_path, out_data, plugin_name):
+    """the catalog that makes this project's boats drivable with Fusion Vehicles
+    (github.com/Bryant-21/b21_vehicles): one entry per boat, keyed by its furniture record"""
+    pc = cfg["plugin"]
+    boats = [ob for ob in pc.get("objects", []) if ob.get("type") == "boat"]
+    cdir = os.path.join(out_data, "F4SE", "Plugins", "B21_Vehicles")
+    cpath = os.path.join(cdir, boat_catalog_name(cfg))
+    if not boats:
+        if os.path.isfile(cpath):
+            os.remove(cpath)
+        return True
+    ids = {}
+    for line in open(result_path, encoding="utf-8", errors="replace").read().splitlines():
+        parts = line.split()
+        if len(parts) == 4 and parts[0] == "FORGE-ID":
+            ids[(parts[1], parts[2])] = parts[3]
+    try:
+        with open(os.path.join(cfg["_build"], "_work", "forge_boat.json")) as f:
+            meas = json.load(f)
+    except (OSError, ValueError):
+        print("[plugin] !! boats: no measurements from the Model step (run it first)")
+        return False
+    skins = [sk for sk in cfg.get("materials", {}).get("skins", []) if sk.get("suffix") and sk.get("swap")]
+    vehicles = {}
+    for ob in boats:
+        fid = ids.get(("FURN", ob["static"]))
+        m = meas.get(ob["model"].replace("/", "\\").lower())
+        if not fid or not m:
+            print(f"[plugin] !! boat {ob['static']}: " + ("no record ID from FO4Edit" if not fid else
+                  f"no measurements for {ob['model']} (build its Model step)"))
+            return False
+        try:
+            speed = float(ob.get("top_speed") or 50)
+            mass = float(ob.get("mass") or 0)
+        except ValueError:
+            print(f"[plugin] !! boat {ob['static']}: Top speed and Mass must be numbers")
+            return False
+        L_m, B_m = 2 * m["half_length"] / 70, 2 * m["half_beam"] / 70
+        if mass <= 0:                      # about 100 kg a square metre of deck, as small boats are
+            mass = round(max(150.0, 100.0 * L_m * B_m), -1)
+        fuel = str(ob.get("fuel", "") or "").strip().lower()
+        v = {"editor_id": ob["static"], "build_class": "motorboat", "health": 1000,
+             "boat": {"draft": m["draft"], "half_beam": m["half_beam"], "half_length": m["half_length"],
+                      "propeller": m["propeller"], "thrust": round(min(3.0, max(0.5, speed / 25)), 2),
+                      "top_speed_kmh": speed, "turn_deg_per_s": 30.0},
+             "sounds": {
+                 "water_idle": {"start_sndr": "B21_Vehicles.esp|000C60", "rtpc": "speed", "throttle_db": [-40, 40]},
+                 "water": {"start_sndr": "B21_Vehicles.esp|000C61", "rtpc": "speed", "pitch": [0.8, 1.2],
+                           "throttle_db": [40, -40]},
+                 "horn": {"start_sndr": "B21_Vehicles.esp|000836"},
+                 "motor": {"start_sndr": "Fallout4.esm|062BC7", "rtpc": "rpm"}},
+             "wheels": [{"node": "BoatWheelFL", "axle": 0, "steers": True},
+                        {"node": "BoatWheelFR", "axle": 0, "steers": True},
+                        {"node": "BoatWheelRL", "axle": 1}, {"node": "BoatWheelRR", "axle": 1}],
+             "physics": {"chassis": {"mass": mass},
+                         "transmission": {"gear_ratios": [1.0]},
+                         "wheel": {"radius": 0.3, "width": 0.2, "mass": 20.0},
+                         "suspension": {"suspension_length": 0.2},
+                         "aerodynamics": {"drag_coefficient": 0.0, "lift_coefficient": 0.0,
+                                          "extra_gravity": [0.0, 0.0, 0.0]},
+                         "velocity_damper": {"normal_spin_damping": 0.0, "collision_threshold": 100.0}}}
+        if fuel == "none":
+            v["fuel"] = False
+        else:
+            v["fuel_type"] = FUEL.get(fuel, "coolant")
+        # skins as paint jobs, switched in Fusion Vehicles' Customize menu
+        paints = []
+        for sk in skins:
+            sid = ids.get(("MSWP", sk["swap"]))
+            if sid:
+                nm = next((o.get("name") for o in pc.get("objects", []) if o.get("skin") == sk["suffix"]),
+                          sk["suffix"].strip("_").upper())
+                paints.append({"name": nm, "swap": f"{plugin_name}|{sid}"})
+        if paints and not ob.get("skin"):       # the default boat; a skin's own row already wears it
+            v["paints"] = [{"name": ob.get("name", "Default")}] + paints
+        else:
+            paints = []
+        vehicles[f"{plugin_name}|{fid}"] = v
+        print(f"[plugin] boat {ob['static']}: {plugin_name}|{fid}, {L_m:.1f} m x {B_m:.1f} m, {mass:.0f} kg, "
+              f"{speed:.0f} km/h, fuel {v.get('fuel_type', 'none')}"
+              + (f", {len(paints)} paint job(s) from your skins" if paints else ""))
+    os.makedirs(cdir, exist_ok=True)
+    with open(cpath, "w", encoding="utf-8") as f:
+        json.dump({"version": 1, "vehicles": vehicles}, f, indent=2)
+    print(f"[plugin] Fusion Vehicles catalog: {cpath} (drivable with Fusion Vehicles and F4SE installed)")
+    return True
+
+
 def generate(cfg, pdir, result_path, ini_dir):
     pc = cfg["plugin"]
     for ob in pc.get("objects", []):
@@ -217,15 +319,23 @@ def generate(cfg, pdir, result_path, ini_dir):
         if resource:
             L.append(f"    MakeResource({q(ob['static'])}, {q(ob['name'])}, {q(ob['model'])}, {q(swap)}, "
                      f"{q(ob.get('template', ''))}, {'True' if b else 'False'}, {bargs});")
-        elif kind in ("furniture", "bed"):
+        elif kind in ("furniture", "bed", "boat"):
             mk = ob["model"].replace("/", "\\").lower()
             for x, y, z, h in seats.get(mk, []):
                 if kind == "bed" and mk in seats.get("_auto", []):
                     z = -9999.99                # auto-placed bed: lie at the height the vanilla bed uses
                 L.append(f"    SeatAdd({round(x * 100)}, {round(y * 100)}, {round(z * 100)}, {round(h * 10000)});")
+            # a boat (Fusion Vehicles) is a chair to the game: a copy of the vanilla single-seat chair
+            # NpcChairAirplaneSit01, as its guide says, gettable from every side (marker type 3)
+            tmpl = ob.get("template", "") or ("NpcChairAirplaneSit01" if kind == "boat" else "")
             L.append(f"    MakeFurniture({q(ob['static'])}, {q(ob['name'])}, {q(ob['model'])}, {q(swap)}, "
-                     f"{q(ob.get('template', ''))}, {'True' if b else 'False'}, {bargs}, "
-                     f"{2 if kind == 'bed' else 1});")
+                     f"{q(tmpl)}, {'True' if b else 'False'}, {bargs}, "
+                     f"{2 if kind == 'bed' else 3 if kind == 'boat' else 1});")
+            if kind == "boat":
+                L.append(f"    SayID('FURN', {q(ob['static'])});")
+                for sw in swap_of.values():
+                    if sw and f"    SayID('MSWP', {q(sw)});" not in L:
+                        L.append(f"    SayID('MSWP', {q(sw)});")
         elif kind == "light":
             nm = ob.get("name", ob["static"])
             cr, cg, cb = light_colour(nm, ob.get("light_colour", ""))
@@ -694,6 +804,8 @@ def run(cfg, pdir, tools, script_only=False):
         if moved:
             os.replace(backup, live)
     merge_menus(MENUS_CACHE + ".new", MENUS_CACHE)
+    if rc == 0 and not write_boat_catalog(cfg, result_path, out_data, name):
+        rc = 1
     if rc == 0 and target:
         shutil.copy2(os.path.join(out_data, name), target)
         print(f"[plugin] saved back to {target}")

@@ -18,6 +18,8 @@ Watch FO4RGE take a model into the game, step by step: **[FO4RGE tutorial on You
 
 Statics, containers, furniture, beds, lights, power switches and doors: swinging, sliding, lifting, sectional garage doors and doors with their own animation, single or double.
 
+Boats you can drive with [Fusion Vehicles](https://github.com/Bryant-21/b21_vehicles): FO4RGE makes the model, the furniture record and the vehicle's catalog file.
+
 ## Getting it
 
 Download the latest release, unzip it and start **FO4RGE.exe**. You'll also need Blender with the PyNifly add-on, texconv and FO4Edit. Read **[FO4RGE Guide.md](FO4RGE%20Guide.md)** for setup and every setting.

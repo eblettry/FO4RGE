@@ -80,6 +80,10 @@ def collect(cfg, pdir, tools, own_plugin=True):
         if _plugin.effective_place(pc).get("kind") != "category":
             need(path("F4SE\\Plugins\\RobCo_Patcher\\Formlist", _plugin.ini_name(dict(cfg, plugin=pc))),
                  "RobCo Patcher ini")
+        # boats: Fusion Vehicles' catalog, which makes them drivable
+        if any(ob.get("type") == "boat" for ob in pc.get("objects", [])):
+            need(path("F4SE\\Plugins\\B21_Vehicles", _plugin.boat_catalog_name(dict(cfg, plugin=pc))),
+                 "Fusion Vehicles catalog (build the Plugin step)")
     # meshes
     meshes = set()
     if "nif" in cfg:
@@ -335,6 +339,10 @@ def run(cfg, pdir, tools):
         for k in sorted(used):
             if k == plug.lower():
                 over[k] = (new_plug, None)
+            elif k.endswith(".json") and "b21_vehicles" in k:   # Fusion Vehicles' catalog names it too
+                txt = open(files[k], encoding="utf-8", errors="replace").read()
+                over[k] = (arc[k], pat.sub(new_plug, txt).encode("utf-8"))
+                n_ini += 1
             elif k.endswith(".ini") and "robco_patcher" in k:
                 txt = open(files[k], encoding="utf-8", errors="replace").read()
                 d_, fn = os.path.split(arc[k])
@@ -345,7 +353,7 @@ def run(cfg, pdir, tools):
         for k, (nm, _) in over.items():
             arc[k] = nm
         print(f"[package] the plugin is {new_plug} in this release (Plugin name in release), not {plug}; "
-              f"{n_ini} RobCo Patcher ini(s) changed to match")
+              f"{n_ini} RobCo Patcher ini(s) and vehicle catalog(s) changed to match")
         plug = new_plug
     zpath = os.path.join(rel_dir, base + ".zip")
     tmp = zpath + ".part"
@@ -371,7 +379,11 @@ def run(cfg, pdir, tools):
         print(f"[package] !! zip check failed ({bad or f'{count} of {len(used)} files'})")
         return 1
 
-    req = pk.get("requires", [])
+    req = list(pk.get("requires", []))
+    if pc and any(ob.get("type") == "boat" for ob in pc.get("objects", [])) and \
+            not any("fusion vehicles" in str(x).lower() for x in req):
+        req += ["Fusion Vehicles (makes the boats drivable): https://github.com/Bryant-21/b21_vehicles",
+                "F4SE (Fallout 4 Script Extender), which Fusion Vehicles needs"]
     lines = [base, "=" * len(base), ""]
     if pk.get("description"):
         lines += [pk["description"].strip(), ""]

@@ -152,6 +152,7 @@ Set **Type** for each row in the Objects section.
 | **light** | a lamp that lights its surroundings | Powered, Mount, Light colour, Range, Brightness |
 | **switch** | a wall power switch | Moving part, Switch angle |
 | **door** | opens and closes | see [section 8](#8-doors) |
+| **boat** | a boat you can drive, with Fusion Vehicles | Bow, Top speed, Mass, Fuel, Hull top: see [Boats](#boats) |
 
 Every object also has a **Name in game**, a **Menu text** (shown when it's selected in the workshop), **Needs perks** (e.g. `LocalLeader01`), **Gives** (e.g. `Defense 2, Water 3`; also Food, Power, Happiness, Beds. A static that gives something is built as a vanilla-style resource object, an activator with the workshop script, because only those count in the settlement) and the plugin's **Recipe cost** (e.g. `c_Steel 10`).
 
@@ -177,6 +178,26 @@ These copy their sounds and settings from a vanilla record. Empty = a buildable 
 ### Skins
 
 The Skins section makes colour variants that share one mesh. Each skin other than the default becomes a Material Swap in the plugin, and each needs its own row in Objects with its **Skin suffix**.
+
+### Boats
+
+A boat is made drivable with **Fusion Vehicles** ([github.com/Bryant-21/b21_vehicles](https://github.com/Bryant-21/b21_vehicles)), which players need installed, with F4SE. FO4RGE does everything that mod's guide asks for:
+
+- **The model:** turned so the bow points forward (+Y) with the origin under the keel; BSX flags 706; a collision that is one convex hull of the hull, on the moving (ANIMSTATIC) layer; four empty `BoatWheel` nodes at the hull's corners; and the driver's seat marker.
+- **The plugin:** a furniture record copied from the vanilla chair `NpcChairAirplaneSit01`, as Fusion Vehicles asks, plus its recipe and menu entry as for any object.
+- **The catalog:** `Data\F4SE\Plugins\B21_Vehicles\FO4RGE_<plugin>.json`, with the boat's size, draft, speed, sounds and fuel. Your skins become paint jobs you switch in Fusion Vehicles' Customize menu.
+
+Settings:
+
+- **Bow:** which way the front points in your blend. Empty = found by itself: along the longest side, away from a part named Outboard, Motor or Engine. The log says what it found.
+- **Top speed (km/h):** empty = 50.
+- **Mass (kg):** empty = worked out from the deck's size.
+- **Fuel:** coolant (default), oil, fusion_core, or none.
+- **Hull top (m):** how high the collision goes above the keel. Empty = the top of the hull's widest part (the gunwale, or a RIB's tubes). Consoles, seats and masts above it are left out, as Fusion Vehicles asks.
+
+The driver sits on an empty named **Seat** (or Helm) in your blend; without one, FO4RGE puts the seat in the middle, a little behind centre. Set **Collision** to `auto` in the Model section.
+
+To fine-tune how it handles (turning, thrust, draft), edit the catalog file; its settings are explained in Fusion Vehicles' [vehicle reference](https://github.com/Bryant-21/b21_vehicles/blob/main/docs/CUSTOM_VEHICLES.md). FO4RGE writes it again on every build, so changes you make there are replaced by the next build. (Don't copy it under another name: two catalogs listing the same boat clash.)
 
 ## 8. Doors
 
