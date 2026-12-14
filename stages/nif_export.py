@@ -528,30 +528,7 @@ if COL_NAME == "auto":
         col_obj.modifiers.clear()
         col_obj.data = simple
     if COL_NAME and BOATS:
-        # a boat's body is one convex hull of the hull up to its top, as Fusion Vehicles asks: a mesh
-        # collision can't move
-        def _hull(cos):
-            hb = bmesh.new()
-            for co in cos:
-                hb.verts.new(co)
-            res = bmesh.ops.convex_hull(hb, input=list(hb.verts))
-            gone = list(dict.fromkeys(g for g in res["geom_interior"] + res["geom_unused"]
-                                      if isinstance(g, bmesh.types.BMVert)))
-            if gone:
-                bmesh.ops.delete(hb, geom=gone, context="VERTS")
-            return hb
-        cos = [v.co.copy() for v in col_obj.data.vertices if BOAT_ZCUT is None or v.co.z <= BOAT_ZCUT + 1e-6]
-        hb = _hull(cos)
-        if len(hb.verts) > 120:              # thinned out, then hulled again: Havok wants a small hull
-            step = len(hb.verts) / 120
-            cos = [v.co.copy() for i, v in enumerate(hb.verts) if int(i / step) != int((i - 1) / step) or i == 0]
-            hb.free()
-            hb = _hull(cos)
-        hme = bpy.data.meshes.new(COL_NAME)
-        hb.to_mesh(hme)
-        hb.free()
-        col_obj.data = hme
-        log(f"boat: collision {COL_NAME}: one convex hull, {len(hme.vertices)} verts")
+        pass                                  # hulled below, with any collision a boat has
     elif COL_NAME:
         log(f"auto collision {COL_NAME}: {len(col_obj.data.vertices)} verts, {len(col_obj.data.polygons)} faces")
     else:
@@ -1003,6 +980,48 @@ if COL_NAME:
     if col is None:
         fail(f"collision object '{COL_NAME}' not found")
     else:
+        if BOATS:
+            # a boat's body is one convex hull of the hull up to its top, as Fusion Vehicles asks (a mesh
+            # collision can't move), whether the collision is auto or an object of your blend
+            import bmesh
+
+            def _hull(cos):
+                hb = bmesh.new()
+                for co in cos:
+                    hb.verts.new(co)
+                res = bmesh.ops.convex_hull(hb, input=list(hb.verts))
+                gone = list(dict.fromkeys(g for g in res["geom_interior"] + res["geom_unused"]
+                                          if isinstance(g, bmesh.types.BMVert)))
+                if gone:
+                    bmesh.ops.delete(hb, geom=gone, context="VERTS")
+                return hb
+            _me = evaluated_mesh(col)
+            cos = [col.matrix_world @ v.co for v in _me.vertices]
+            bpy.data.meshes.remove(_me)
+            n_all = len(cos)
+            if BOAT_ZCUT is not None:
+                cos = [c for c in cos if c.z <= BOAT_ZCUT + 1e-6] or cos
+            hb = _hull(cos)
+            want = 120                                 # Havok takes at most 255 points in a hull
+            while len(hb.verts) > 250 or (len(hb.verts) > want and want == 120):
+                pts_ = [v.co.copy() for v in hb.verts]
+                step = len(pts_) / want
+                pts_ = [pts_[int(i * step)] for i in range(want)]
+                hb.free()
+                hb = _hull(pts_)
+                want = max(16, int(want * 0.8))
+            hme = bpy.data.meshes.new(col.name + "_hull")
+            hb.to_mesh(hme)
+            hb.free()
+            col.modifiers.clear()
+            col.parent = None
+            for ch in list(col.children):             # other shapes of an imported collision: not exported
+                if ch.get("pynCollisionShapeType"):
+                    del ch["pynCollisionShapeType"]
+            col.data = hme
+            col.matrix_world = Matrix.Identity(4)
+            log(f"boat: collision {col.name}: one convex hull of the hull, {len(hme.vertices)} points "
+                f"(from {n_all})")
         bake_transform(col)
         col.parent = None
         col["pynRigidBody"] = "bhkPhysicsSystem"
