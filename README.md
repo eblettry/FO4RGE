@@ -20,7 +20,7 @@ Statics, containers, furniture, beds, lights, power switches and doors: swinging
 
 Boats you can drive with [Fusion Vehicles](https://github.com/Bryant-21/b21_vehicles): FO4RGE makes the model, the furniture record and the vehicle's catalog file. It finds the driver's seat, lets the driver reach the wheel, turns the steering wheel as you steer and spins the propellers as you drive. Skins become paint jobs in Fusion Vehicles' Customize menu.
 
-Glowing parts can keep their texture's colours (screens, gauges) and blink (beacons, warning lights). Statics can get a bobbing copy that rocks gently, for boats moored on the water.
+Glowing parts can keep their texture's colours (screens, gauges) and blink (beacons, warning lights). Statics can get a bobbing copy that rocks gently, for boats moored on the water. **Plugin contents** lists everything in a plugin, flags leftovers and duplicates, shows which of your mods depend on it, and deletes records.
 
 ## Getting it
 

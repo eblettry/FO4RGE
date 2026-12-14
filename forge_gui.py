@@ -533,6 +533,182 @@ def read_tools():
         return {}
 
 
+class PluginContents(tk.Toplevel):
+    """everything in a plugin, what looks wrong in it, which of your mods need it; tick records and
+    Delete removes them (with FO4Edit, a backup kept)"""
+    def __init__(self, parent, path, pdir, work):
+        super().__init__(parent)
+        self.title("Plugin contents")
+        self.configure(bg=C["bg"])
+        self.transient(parent)
+        self.pdir, self.work, self.recs = pdir, work, {}
+        top = ttk.Frame(self, padding=10)
+        top.pack(fill="both", expand=True)
+        row = ttk.Frame(top)
+        row.pack(fill="x")
+        ttk.Label(row, text="Plugin").pack(side="left")
+        self.var = tk.StringVar(value=path)
+        ttk.Entry(row, textvariable=self.var, width=70).pack(side="left", padx=6, fill="x", expand=True)
+        ttk.Button(row, text="Browse…", command=self.browse).pack(side="left")
+        ttk.Button(row, text="Reload", command=self.load).pack(side="left", padx=4)
+        ttk.Label(top, foreground=C["hint"], wraplength=900, text=(
+            "Everything in the plugin, by type. Lines marked ! look wrong: records no recipe builds "
+            "(leftovers of earlier builds), EditorIDs used twice, recipes that build nothing. Select records "
+            "(Ctrl/Shift for several) and press Delete to remove them. A record your project still has in its "
+            "Objects comes back at its next build: delete its row there too.")).pack(anchor="w", pady=(6, 4))
+        pw = ttk.PanedWindow(top, orient="vertical")
+        pw.pack(fill="both", expand=True)
+        tf = ttk.Frame(pw)
+        self.tree = ttk.Treeview(tf, columns=("id", "name", "mesh", "notes"), height=16, selectmode="extended")
+        for c, t, w in (("#0", "EditorID", 230), ("id", "FormID", 70), ("name", "Name", 150),
+                        ("mesh", "Mesh", 200), ("notes", "Notes", 330)):
+            self.tree.heading(c, text=t, anchor="w")
+            self.tree.column(c, width=w, anchor="w", stretch=(c == "notes"))
+        self.tree.tag_configure("warn", foreground=C["bad"])
+        sb = ttk.Scrollbar(tf, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=sb.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        sb.pack(side="left", fill="y")
+        pw.add(tf, weight=3)
+        bf = ttk.Frame(pw)
+        self.info = tk.Text(bf, height=9, wrap="word", font=("Consolas", 9), bg=C["log_bg"], fg=C["log_fg"])
+        self.info.pack(fill="both", expand=True)
+        self.info.tag_configure("bad", foreground=C["lbad"])
+        self.info.tag_configure("head", foreground=C["lhead"])
+        pw.add(bf, weight=1)
+        bar = ttk.Frame(top)
+        bar.pack(fill="x", pady=(8, 0))
+        self.del_btn = ttk.Button(bar, text="Delete selected…", command=self.delete)
+        self.del_btn.pack(side="left")
+        ttk.Button(bar, text="Close", command=self.destroy, width=10).pack(side="right")
+        self.bind("<Escape>", lambda e: self.destroy())
+        self.geometry(f"{min(1100, self.winfo_screenwidth() - 80)}x{min(720, self.winfo_screenheight() - 120)}")
+        dress(self)
+        self.load()
+
+    def browse(self):
+        cur = self.var.get().strip()
+        p = filedialog.askopenfilename(parent=self, initialdir=os.path.dirname(cur) if cur else self.pdir,
+                                       filetypes=[("Plugin", "*.esp *.esl *.esm"), ("All files", "*.*")])
+        if p:
+            self.var.set(os.path.abspath(p))
+            self.load()
+
+    def put(self, text, tag=None):
+        self.info.insert("end", text + "\n", tag)
+        self.info.see("end")
+
+    def load(self):
+        er = lib("forgelib.esp_read")
+        self.tree.delete(*self.tree.get_children())
+        self.info.delete("1.0", "end")
+        self.recs = {}
+        path = self.var.get().strip()
+        if not path or not os.path.isfile(path):
+            self.put(f"No plugin at '{path}'. Build the project once, or Browse to one.", "bad")
+            return
+        tools = read_tools()
+        data = tools.get("data_dir", "")
+        mesh_dirs = [d for d in glob.glob(os.path.join(self.pdir, "build", "*", "Data"))] + ([data] if data else [])
+        try:
+            a = er.analyse(path, data, mesh_dirs)
+        except Exception as e:                               # noqa: BLE001
+            self.put(f"Can't read {path}: {e}", "bad")
+            return
+        p = a["plugin"]
+        for sig in sorted(a["groups"], key=lambda k: (k not in er.OBJECT_SIGS, er.NAMES.get(k, k))):
+            rs = a["groups"][sig]
+            g = self.tree.insert("", "end", text=f"{er.NAMES.get(sig, sig)} ({sig}): {len(rs)}", open=True)
+            for r in sorted(rs, key=lambda r: r.edid.lower()):
+                ns = a["notes"].get(id(r), [])
+                bad = any(("left over" in n or "twice" in n or "nothing" in n or "isn't in" in n) for n in ns)
+                iid = self.tree.insert(g, "end", text=("! " if bad else "") + (r.edid or "(no EditorID)"),
+                                       values=(f"{r.obj_id:06X}" if r.is_own else f"{p.owner_of(r.fid)}:{r.obj_id:06X}",
+                                               r.full, r.model, "; ".join(ns)), tags=("warn",) if bad else ())
+                self.recs[iid] = r
+        flags = ("ESL-flagged, " if p.esl else "") + f"masters: {', '.join(p.masters) or 'none'}"
+        self.put(f"{p.name}: {len(p.records)} records ({flags})", "head")
+        if a["problems"]:
+            self.put(f"{len(a['problems'])} thing(s) look wrong:", "bad")
+            for x in a["problems"]:
+                self.put("  ! " + x, "bad")
+        else:
+            self.put("Nothing looks wrong.")
+        if data:
+            if a["dependents"]:
+                self.put(f"Plugins in your Data folder that need {p.name} (it's their master: the game "
+                         "crashes if they're on and it's off):", "head")
+                for fn, uses in a["dependents"]:
+                    self.put(f"  {fn}: " + "; ".join(uses))
+            else:
+                self.put(f"No plugin in your Data folder needs {p.name}.")
+        if data and os.path.normcase(os.path.abspath(path)).startswith(os.path.normcase(os.path.abspath(data)) + os.sep):
+            self.put("This is the copy in your game's Data folder: Delete won't change it (see Delete). "
+                     "Open your project's own copy instead.", "bad")
+
+    def delete(self):
+        sel = [self.recs[i] for i in self.tree.selection() if i in self.recs]
+        if not sel:
+            messagebox.showinfo(APP, "Select the records to delete first.", parent=self)
+            return
+        path = self.var.get().strip()
+        tools = read_tools()
+        data = tools.get("data_dir", "")
+        if data and os.path.normcase(os.path.abspath(path)).startswith(os.path.normcase(os.path.abspath(data)) + os.sep):
+            messagebox.showwarning(APP, "This plugin is in your game's Data folder. If a mod manager installed "
+                                   "it, changing it there leaves a changed file the mod manager won't remove "
+                                   "(that's how leftovers stay behind after uninstalling).\n\nOpen the copy "
+                                   "your project builds from (its Plugin to update) and delete there; then "
+                                   "rebuild and reinstall.", parent=self)
+            return
+        own = [r for r in sel if r.is_own]
+        if len(own) < len(sel):
+            messagebox.showinfo(APP, "Some selected records belong to another plugin (this one only changes "
+                                "them); only this plugin's own records can be deleted here.", parent=self)
+        if not own:
+            return
+        ids = {id(r) for r in own}
+        orphan = [x for x in self.recs.values() if x.sig == "COBJ" and id(x) not in ids
+                  and any(id(t) in ids for t in own if x.ids("CNAM") and t.fid == x.ids("CNAM")[0])]
+        msg = "Delete these from " + os.path.basename(path) + "?\n\n" + "\n".join(
+            f"  {r.sig} {r.edid}" for r in own[:25]) + ("\n  ..." if len(own) > 25 else "")
+        if orphan:
+            msg += ("\n\nThese recipes build them and would then build nothing; select them too:\n" +
+                    "\n".join(f"  {x.edid}" for x in orphan))
+        msg += "\n\nA backup of the plugin is kept in build\\_work\\backups. FO4Edit opens: press OK, then close it."
+        if not messagebox.askyesno(APP, msg, parent=self):
+            return
+        items = [(r.sig, r.edid, r.obj_id) for r in own]
+        self.del_btn.state(["disabled"])
+        q = queue.Queue()
+
+        def work():
+            try:
+                rc = lib("stages.plugin_edit").remove_records(path, items, tools, self.work, say=q.put)
+            except Exception as e:                           # noqa: BLE001
+                q.put(f"!! {e}")
+                rc = 1
+            q.put(("done", rc))
+
+        def poll():
+            try:
+                while True:
+                    m = q.get_nowait()
+                    if isinstance(m, tuple):
+                        self.del_btn.state(["!disabled"])
+                        if m[1] == 0:
+                            self.load()
+                            self.put(f"Deleted {len(items)} record(s).", "head")
+                        return
+                    self.put(m, "bad" if m.startswith("!!") else None)
+            except queue.Empty:
+                pass
+            self.after(200, poll)
+
+        threading.Thread(target=work, daemon=True).start()
+        poll()
+
+
 class PluginPicker(tk.Toplevel):
     """the plugins a project can be added to: your FO4RGE projects' (their own copy, which their builds
     start from) and the mods' in your Data folder. result = the path to store, or None (cancel)."""
@@ -547,7 +723,8 @@ class PluginPicker(tk.Toplevel):
         ttk.Label(top, wraplength=560, text=(
             "This project's objects go into the plugin you pick; everything else in it stays as it is. "
             "Pick one of your FO4RGE projects to ship them together in that project's release, or a mod in "
-            "your Data folder. Browse… finds one anywhere else (a mod manager's folder, for example).")
+            "your Data folder (FO4RGE copies it into projects\\plugins and adds to the copy). Browse… finds "
+            "one anywhere else.")
                   ).pack(anchor="w", pady=(0, 6))
         bar = ttk.Frame(top)
         bar.pack(side="bottom", fill="x", pady=(8, 0))
@@ -634,14 +811,44 @@ class PluginPicker(tk.Toplevel):
         p = filedialog.askopenfilename(parent=self, initialdir=data if os.path.isdir(data) else self.pdir,
                                        filetypes=[("Plugin", "*.esp *.esl *.esm"), ("All files", "*.*")])
         if p:
-            self.result = os.path.abspath(p)
-            self.destroy()
+            p = self.own_copy(os.path.abspath(p))
+            if p:
+                self.result = p
+                self.destroy()
+
+    def own_copy(self, p):
+        """a plugin in the game's Data folder: copied into projects\\plugins, and the copy is used. A
+        build saves the plugin it adds to, and a mod manager doesn't remove a file changed behind its
+        back: it would stay in Data after uninstalling. None = cancelled"""
+        data = read_tools().get("data_dir", "")
+        if not data or not os.path.normcase(os.path.abspath(p)).startswith(os.path.normcase(os.path.abspath(data)) + os.sep):
+            return p
+        dst = os.path.join(self.pdir, "plugins", os.path.basename(p))
+        rel = os.path.relpath(dst, self.pdir).replace("\\", "/")
+        if os.path.isfile(dst):
+            if not messagebox.askyesno(APP, f"{os.path.basename(p)} is in your game's Data folder; FO4RGE adds to "
+                                       f"a copy of it instead, and you already have one:\n{dst}\n\nUse that copy? "
+                                       "(No = cancel; to start again from the Data one, delete the copy first)",
+                                       parent=self):
+                return None
+            return rel
+        if not messagebox.askokcancel(APP, f"{os.path.basename(p)} is in your game's Data folder. FO4RGE will copy "
+                                      f"it to\n{dst}\nand add to that copy. Your builds then never change the "
+                                      "file your mod manager installed (a changed file stays behind in Data when "
+                                      "you uninstall the mod).\n\nInstall what you build through your mod manager.",
+                                      parent=self):
+            return None
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copy2(p, dst)
+        return rel
 
     def ok(self):
         sel = self.tree.selection()
         if sel and sel[0] in self.paths:
-            self.result = self.paths[sel[0]]
-            self.destroy()
+            p = self.own_copy(self.paths[sel[0]]) if os.path.isabs(self.paths[sel[0]]) else self.paths[sel[0]]
+            if p:
+                self.result = p
+                self.destroy()
 
 
 class MenuPicker(tk.Toplevel):
@@ -1528,6 +1735,7 @@ class App(tk.Tk):
         self.all_btn.pack(fill="x", pady=12)
         ttk.Button(left, text="Open build folder", command=lambda: self.open_folder("Data")).pack(fill="x", pady=2)
         ttk.Button(left, text="Open release folder", command=lambda: self.open_folder("release")).pack(fill="x", pady=2)
+        ttk.Button(left, text="Plugin contents…", command=self.plugin_contents).pack(fill="x", pady=2)
         ttk.Button(left, text="Clear log", command=lambda: self.log.delete("1.0", "end")).pack(fill="x", pady=2)
         pin_mark(left, 200, relx=0.5, rely=1.0, anchor="s", y=-4)
 
@@ -1551,6 +1759,27 @@ class App(tk.Tk):
     def build_dir(self):
         stem = os.path.splitext(os.path.basename(self.path))[0] if self.path else "_"
         return os.path.join(self.pdir(), "build", stem)
+
+    def project_plugin(self):
+        """this project's plugin as its builds use it: the one it's added to, its own copy (Plugin to
+        update), else the one its last build made"""
+        pc = (self.cfg or {}).get("plugin") or {}
+        if not pc:
+            return ""
+        if pc.get("merge_into"):
+            try:
+                return lib("stages.plugin").merge_target(dict(self.cfg, _build=self.build_dir()), self.pdir())[1] or ""
+            except Exception:                                # noqa: BLE001
+                return ""
+        if pc.get("start_from") and os.path.isfile(os.path.join(self.pdir(), pc["start_from"])):
+            return os.path.join(self.pdir(), pc["start_from"])
+        return os.path.join(self.build_dir(), "Data", pc.get("file", "")) if pc.get("file") else ""
+
+    def plugin_contents(self):
+        if not self.path:
+            messagebox.showinfo(APP, "Open or create a project first.", parent=self)
+            return
+        PluginContents(self, self.project_plugin(), self.pdir(), os.path.join(self.build_dir(), "_work"))
 
     def open_folder(self, *parts):
         p = os.path.join(self.build_dir(), *parts)

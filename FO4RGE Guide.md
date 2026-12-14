@@ -237,7 +237,7 @@ Set **Type** to `door` and choose how it opens in **Opens by**.
 **Add to existing plugin** (Plugin section) puts this project's objects into a plugin you already have instead of one of its own. Press **Pick…** to choose:
 
 - **Your FO4RGE projects:** a plugin another project builds. FO4RGE adds to that project's own copy, so its next build keeps your objects. The picker shows its release name, e.g. `DoorsMerged.esp (built as WoodDoor.esp)`.
-- **In your Data folder:** any other plugin. It's updated and saved back where it is.
+- **In your Data folder:** any other plugin. FO4RGE copies it to `projects\plugins` and adds to the copy, never to the file in Data: a mod manager doesn't remove a file changed behind its back, so it would stay in Data after you uninstall the mod and keep loading. Install what you build through your mod manager.
 
 How it works:
 
@@ -248,6 +248,20 @@ How it works:
 5. The project gets its own menu ini, e.g. `WoodDoor_Garagedoor.ini`.
 
 Give each project in a shared plugin its own short name, because EditorIDs start with it.
+
+Two separate plugins are often simpler than one shared one. A FOMOD installer can offer "A only", "B only" and "both" by installing one plugin or both, as long as they use different EditorIDs and mesh folders. ESL-flagged plugins take no load-order slot.
+
+### Plugin contents
+
+**Plugin contents…** on the Build tab shows everything in the project's plugin (or any plugin: Browse), by type. Lines marked **!** look wrong:
+
+- records no recipe builds: usually leftovers of an earlier build, e.g. from changing an object's type;
+- an EditorID used by two records;
+- recipes that build nothing.
+
+Below the list are the plugins in your Data folder that need this one as a master, and what they use from it, e.g. `Switch.esp: puts Switch_Switch in your tab RIB_WorkshopFilter`. If they're on and this plugin is off, the game crashes at the main menu.
+
+Select records and press **Delete selected…** to remove them. FO4Edit opens to do it: press OK, then close it. A backup goes to `build\<project>\_work\backups`. Delete the object's row in your project too, or its next build makes it again. Plugins in the game's Data folder can't be changed here: open your project's own copy.
 
 ## 10. Releasing your mod
 

@@ -726,6 +726,27 @@ def run(cfg, pdir, tools, script_only=False):
         print(f"[plugin] !! {sp}")
         return 1
     pc, target = merge_target(cfg, pdir)
+    # never write into the game's Data folder: a mod manager's installed file changed there stays
+    # behind when the mod is uninstalled (a leftover plugin that keeps loading)
+    _data = tools.get("data_dir", "")
+    _in_data = lambda p_: bool(_data) and os.path.normcase(os.path.abspath(p_)).startswith(
+        os.path.normcase(os.path.abspath(_data)) + os.sep)
+    _sf = os.path.join(pdir, pc["start_from"]) if pc.get("start_from") else ""
+    for _p, _lbl in ((target, "Add to existing plugin"), (_sf, "Plugin to update")):
+        if _p and _in_data(_p):
+            print(f"[plugin] !! {_lbl} is {_p}, in your game's Data folder. FO4RGE would save the plugin "
+                  "there, and a mod manager doesn't remove a file changed behind its back: it stays in Data "
+                  "after you uninstall the mod and keeps loading. Copy the plugin into your projects folder "
+                  "(e.g. projects\\plugins\\" + os.path.basename(_p) + ") and set " + _lbl + " to that copy; "
+                  "install what you build through your mod manager")
+            return 1
+    # a tab picked in another mod (Submenu): that mod becomes a master of this plugin
+    _pf = str(effective_place(pc).get("file", "") or "")
+    if _pf and _pf.lower() != "fallout4.esm" and not _pf.lower().startswith(("dlc", "cc")) \
+            and _pf.lower() != os.path.basename(target or pc["file"]).lower():
+        print(f"[plugin] note: the menu you picked (Submenu) is in {_pf}: {_pf} becomes a master of "
+              f"{os.path.basename(target or pc['file'])}. Players need {_pf} installed, or the game crashes "
+              "at the main menu; say so on your mod page", flush=True)
     cfg = dict(cfg, plugin=pc, _merge_into=target)
     work = os.path.join(cfg["_build"], "_work")
     os.makedirs(work, exist_ok=True)
