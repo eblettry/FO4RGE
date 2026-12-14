@@ -67,7 +67,7 @@ SECTIONS = [
         F("nif.blend", "Blender file", "file", filetypes=[("Blender file", "*.blend")],
           help="forge opens it in the background and never saves it"),
         F("nif.source", "Original model file", "file",
-          filetypes=[("3D models", "*.glb *.gltf *.fbx *.obj *.ply *.stl *.usd *.usda *.usdc *.usdz *.abc")],
+          filetypes=[("3D models", "*.nif *.glb *.gltf *.fbx *.obj *.ply *.stl *.usd *.usda *.usdc *.usdz *.abc")],
           help="a .glb/.fbx/.obj... the Blender file was made from: when it changes, the next build makes the "
                "Blender file from it again (your edits to that .blend are then replaced); empty = none"),
         F("nif.output", "Mesh path", help="under Data\\Meshes, e.g. MyMod\\thing.nif"),
@@ -2481,11 +2481,18 @@ class NewProject(tk.Toplevel):
         parts = []                      # (shape row, base name, alpha)
         by_name = {m["name"]: m for m in self.meshes}
         rows = []                       # (object, slot or None, material name, alpha)
+        game = {}                       # (object, slot) -> a game mesh's own .bgsm, kept as it is
         for s in shapes:
             slots = by_name[s].get("slots") or [{"index": 0, "material": "", "alpha": False}]
             split = self.split.get() and len(slots) > 1
             for sl in (slots if split else slots[:1]):
                 rows.append((s, sl["index"] if split else None, sl.get("material", ""), sl.get("alpha", False)))
+                gb = (sl.get("game_bgsm") or "").replace("/", "\\")
+                i = gb.lower().rfind("materials\\")     # "c:\projects\...\data\materials\x.bgsm" -> "x.bgsm"
+                if i >= 0:
+                    gb = gb[i + len("materials\\"):]
+                if gb.lower().endswith((".bgsm", ".bgem")) or (not gb and sl.get("game_tex")):
+                    game[(s, sl["index"] if split else None)] = gb
         # a Blender material used by several parts -> one shared .bgsm and texture set
         uses = {}
         for _, _, mat, _ in rows:
@@ -2493,6 +2500,12 @@ class NewProject(tk.Toplevel):
                 uses[mat] = uses.get(mat, 0) + 1
         mat_base, taken, part_names = {}, set(), set()
         for mesh, slot, mat, alpha in rows:
+            if (mesh, slot) in game:            # its own game material: no texture set of ours
+                row = {"object": mesh, "game_material": True}
+                if slot is not None:
+                    row.update(material_slot=slot, name=base_name(f"{mesh}_{slot}"))
+                parts.append((row, "\0" + game[(mesh, slot)], alpha))
+                continue
             if mat and uses[mat] > 1:
                 if mat not in mat_base:
                     b = base_name(mat)
@@ -2519,6 +2532,8 @@ class NewProject(tk.Toplevel):
             parts.append((row, b, alpha))
         sets, seen = [], set()
         for _, b, alpha in parts:
+            if b.startswith("\0"):
+                continue
             if b not in seen:
                 seen.add(b)
                 sets.append((b, alpha))
@@ -2528,7 +2543,8 @@ class NewProject(tk.Toplevel):
                     "z_offset": self.ground_offset(scale), "collision": col or "auto",
                     **({"scale": scale} if scale != 1 else {}),
                     **({"collision_decimate": max(0.05, round(6000 / faces, 2))} if not col and faces > 8000 else {}),
-                    "shapes": [dict(row, material=f"{short}\\{b}.bgsm", textures=f"{short}\\{b}")
+                    "shapes": [dict(row, material=b[1:], textures="") if b.startswith("\0") else
+                               dict(row, material=f"{short}\\{b}.bgsm", textures=f"{short}\\{b}")
                                for row, b, _ in parts]},
             "textures": {"source": f"{short}/textures", "include": "*", "dir": short,
                          **({"from_blend": True, "search": [os.path.dirname(os.path.abspath(blend)).replace("\\", "/")]}

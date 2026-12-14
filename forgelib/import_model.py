@@ -17,7 +17,80 @@ def _dae(p):
     return {"FINISHED"} if dae_import.load(p) else {"CANCELLED"}
 
 
+def _nif(p):
+    """a game mesh, with PyNifly (one of your Blender add-ons): its shapes kept where they are, its
+    collision and nodes dropped (FO4RGE makes its own)"""
+    import addon_utils
+    if not hasattr(bpy.ops.import_scene, "pynifly"):
+        for m in addon_utils.modules():
+            if "nifly" in m.__name__.lower():
+                addon_utils.enable(m.__name__, default_set=False)
+    if not hasattr(bpy.ops.import_scene, "pynifly"):
+        print("[import] !! reading a .nif needs the PyNifly add-on in Blender (as FO4RGE's Model step does)")
+        return {"CANCELLED"}
+    for o in list(bpy.data.objects):                       # the startup scene's cube, camera and light
+        bpy.data.objects.remove(o)
+    res = bpy.ops.import_scene.pynifly(filepath=p)
+    _nif_materials(p)
+    coll = [o for o in bpy.data.objects if o.name.lower().startswith("bhk") or o.get("pynCollisionShapeType")
+            or (o.parent is not None and o.parent.name.lower().startswith("bhk"))]
+    for o in bpy.data.objects:
+        if o.type == "MESH" and o not in coll:
+            mw = o.matrix_world.copy()
+            o.parent = None
+            o.matrix_world = mw
+    gone = [o for o in bpy.data.objects if o.type != "MESH" or o in coll]
+    for o in gone:
+        bpy.data.objects.remove(o)
+    n = len([o for o in bpy.data.objects if o.type == "MESH"])
+    print(f"[import] game mesh: {n} shape(s); its collision and nodes left out (FO4RGE makes its own); "
+          "it faces +Y in game units, as every game mesh", flush=True)
+    return res
+
+
+def _nif_materials(p):
+    """PyNifly gives up on a shape's material when one of its textures isn't found (a greyscale or
+    cube map, say), and the shape comes in with none. Read every shape's material file and texture
+    paths straight from the nif and fill in what's missing, so FO4RGE keeps the game's materials."""
+    import sys
+    mod = next((m for n, m in sys.modules.items() if n.endswith("pyn.pynifly")), None)
+    if mod is None:
+        return
+    try:
+        shapes = mod.NifFile(p).shapes
+    except Exception as e:
+        print(f"[import] note: couldn't read the nif's materials ({e})")
+        return
+    seen, fixed = {}, 0
+    for sh in shapes:
+        k = seen.get(sh.blockname, 0)
+        seen[sh.blockname] = k + 1
+        name = sh.name or (sh.blockname + (f".{k:03d}" if k else ""))
+        o = bpy.data.objects.get(name)
+        if o is None or o.type != "MESH":
+            continue
+        try:
+            bgsm = sh.shader.name or ""
+            tex = {t: v for t, v in dict(sh.textures).items() if v and t != "RootMaterialPath"}
+        except Exception:
+            continue
+        m = o.active_material
+        if m is None:
+            m = bpy.data.materials.new(name + ".Mat")
+            o.data.materials.append(m)
+            fixed += 1
+        if bgsm and not m.get("BSLSP_Shader_Name"):
+            m["BSLSP_Shader_Name"] = bgsm
+        for t, v in tex.items():
+            if not m.get("BSShaderTextureSet_" + t):
+                m["BSShaderTextureSet_" + t] = v
+    if fixed:
+        print(f"[import] {fixed} shape(s) whose material PyNifly couldn't read: their game material "
+              "taken from the nif", flush=True)
+
+
 IMPORTERS = {
+    ".nif": _nif,
     ".dae": _dae,
     ".zae": _dae,
     ".glb": lambda p: bpy.ops.import_scene.gltf(filepath=p),
@@ -37,7 +110,8 @@ if ext not in IMPORTERS:
     print(f"[import] !! Blender can't import {ext} files")
     sys.exit(1)
 
-bpy.ops.wm.read_factory_settings(use_empty=True)
+if ext != ".nif":                     # (it would switch PyNifly off)
+    bpy.ops.wm.read_factory_settings(use_empty=True)
 print(f"[import] importing {os.path.basename(src)}...", flush=True)
 res = IMPORTERS[ext](src)
 if "FINISHED" not in res:
@@ -236,7 +310,8 @@ if inst:
     bpy.ops.object.duplicates_make_real(use_base_parent=True, use_hierarchy=True)
     print(f"[import] {len(inst)} collection instance(s) made real", flush=True)
 
-link_loose_textures(src)
+if ext != ".nif":                     # a game mesh's textures come with its materials
+    link_loose_textures(src)
 
 meshes = [o for o in bpy.data.objects if o.type == "MESH"]
 faces = sum(len(o.data.polygons) for o in meshes)
@@ -258,7 +333,7 @@ for o in meshes:
         mw = np.array(o.matrix_world)
         w = co @ mw[:3, :3].T + mw[:3, 3]
         pts.append((w.min(0), w.max(0)))
-if pts:
+if pts and ext != ".nif":                # a game mesh's origin is where the game wants it
     lo = np.min([p[0] for p in pts], axis=0)
     hi = np.max([p[1] for p in pts], axis=0)
     move = Vector((-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2]))

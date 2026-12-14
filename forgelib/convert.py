@@ -6,10 +6,10 @@ is newer than the .blend, the next build converts it again.
 import os, sys
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FORMATS = [".glb", ".gltf", ".fbx", ".obj", ".dae", ".zae", ".ply", ".stl", ".usd", ".usda", ".usdc", ".usdz", ".abc"]
+FORMATS = [".nif", ".glb", ".gltf", ".fbx", ".obj", ".dae", ".zae", ".ply", ".stl", ".usd", ".usda", ".usdc", ".usdz", ".abc"]
 FILETYPES = [("3D models", " ".join("*" + e for e in [".blend"] + FORMATS)), ("Blender file", "*.blend"),
              ("glTF", "*.glb *.gltf"), ("FBX", "*.fbx"), ("OBJ", "*.obj"), ("Collada", "*.dae *.zae"),
-             ("All files", "*.*")]
+             ("Game mesh", "*.nif"), ("All files", "*.*")]
 
 
 def needs_import(path):
@@ -27,7 +27,9 @@ def convert(blender, src, dst, echo=print):
     from forgelib import proc
     script = os.path.join(HERE, "forgelib", "import_model.py")
     tmp = dst + ".tmp.blend"                  # don't leave half a .blend if it fails
-    cmd = [blender, "--background", "--factory-startup", "--python-exit-code", "1", "--python", script, "--", src, tmp]
+    # a .nif needs PyNifly, one of your add-ons: Blender starts with your settings for it
+    fac = [] if src.lower().endswith(".nif") else ["--factory-startup"]
+    cmd = [blender, "--background", *fac, "--python-exit-code", "1", "--python", script, "--", src, tmp]
     r = proc.run_quiet(cmd)
     lines = (r.stdout + r.stderr).splitlines()
     for l in lines:

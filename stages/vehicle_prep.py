@@ -246,6 +246,9 @@ else:
     if front and front not in ("+Y", "-Y", "+X", "-X"):
         fail(f"vehicle: Front '{front}': use +Y, -Y, +X or -X")
         front = ""
+    if not front and str(nif.get("source", "")).lower().endswith(".nif"):
+        front = "+Y"                                   # a game mesh: every one faces +Y
+        log("vehicle: from a game mesh (.nif), so the front points +Y, as in every game mesh; set Front if not")
     if not front:
         score, why = 0.0, []
         for o in _veh_meshes():

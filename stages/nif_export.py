@@ -420,6 +420,9 @@ elif BOATS:
         if bow and bow not in ("+Y", "-Y", "+X", "-X"):
             fail(f"{VK}: Bow '{bow}': use +Y, -Y, +X or -X")
             bow = ""
+        if not bow and str(nif.get("source", "")).lower().endswith(".nif"):
+            bow = "+Y"
+            log("boat: from a game mesh (.nif), so the bow points +Y, as in every game mesh; set Front if not")
         if not bow:
             ax = 1 if _ey >= _ex else 0
             motor = [o for o in _meshes if re.search(r"outboard|motor|engine|propel", o.name, re.I)
@@ -845,10 +848,15 @@ for sh in SHAPES:
     for poly in o.data.polygons:
         poly.material_index = 0
     bgsm = clean(sh["material"])
-    if not bgsm.lower().startswith("materials\\"):
+    if bgsm and not bgsm.lower().startswith("materials\\"):
         bgsm = "Materials\\" + bgsm
     m["BS_Shader_Block_Name"] = "BSLightingShaderProperty"
     m["BSLSP_Shader_Name"] = bgsm
+    if sh.get("game_material") and src_mat is not None:
+        # a game mesh's own material: keep its texture paths and see-through settings as they were
+        for k in src_mat.keys():
+            if k.startswith(("BSShaderTextureSet_", "NiAlphaProperty_")):
+                m[k] = src_mat[k]
     tex = clean(sh.get("textures", ""))
     if tex:
         if not tex.lower().startswith("textures\\"):
@@ -859,7 +867,7 @@ for sh in SHAPES:
     if "alpha_flags" in sh:
         m["NiAlphaProperty_flags"] = int(sh["alpha_flags"])
         m["NiAlphaProperty_threshold"] = int(sh.get("alpha_threshold", 128))
-    elif "NiAlphaProperty_flags" in m:
+    elif "NiAlphaProperty_flags" in m and not sh.get("game_material"):
         del m["NiAlphaProperty_flags"]
     if have_pyn:
         m.pyn_shader.Shader_Flags_1 = FLAGS1 if sh.get("cast_shadows", True) else \

@@ -97,7 +97,13 @@ def collect(cfg, pdir, tools, own_plugin=True):
         need(m, "mesh")
     # materials: the nif's shapes + every skin variant the swaps point at
     mats = set()
+    game = sorted({sh.get("material", "") for sh in cfg.get("nif", {}).get("shapes", []) if sh.get("game_material")})
+    if game:
+        print(f"[package] note: {len(game)} material(s) are the game mesh's own and aren't packed; anything "
+              "outside the base game and its DLC needs the mod they come from installed", flush=True)
     for sh in cfg.get("nif", {}).get("shapes", []):
+        if sh.get("game_material"):          # a game mesh's own material: the game's, or its mod's
+            continue
         mats.add(path("Materials", sh["material"]))
         if sh.get("glow"):   # nif_export points glowing shapes at <material>_glow.bgsm
             mats.add(path("Materials", re.sub(r"\.bgsm$", "", sh["material"], flags=re.I) + "_glow.bgsm"))

@@ -139,6 +139,10 @@ def extract_from_blend(cfg, pdir, tools, src, force):
 
 def run(cfg, pdir, tools, force=False):
     tc = cfg["textures"]
+    shapes = cfg.get("nif", {}).get("shapes", [])
+    if shapes and all(sh.get("game_material") for sh in shapes) and not cfg.get("materials", {}).get("set"):
+        print("[textures] PASS nothing to make: every shape keeps its game mesh's own material and textures")
+        return 0
     if tc.get("from_blend"):
         os.makedirs(os.path.join(pdir, tc["source"]), exist_ok=True)
         rc = extract_from_blend(cfg, pdir, tools, os.path.join(pdir, tc["source"]), force)

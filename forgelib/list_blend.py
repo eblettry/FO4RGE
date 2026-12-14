@@ -24,7 +24,10 @@ for o in bpy.data.objects:
         bsdf = next((x for x in nodes if x.type == "BSDF_PRINCIPLED"), None)
         slots.append({"index": i, "material": mat.name if mat else "", "faces": n,
                       "images": sum(1 for x in nodes if x.type == "TEX_IMAGE" and x.image),
-                      "alpha": bool(bsdf and bsdf.inputs.get("Alpha") and bsdf.inputs["Alpha"].is_linked)})
+                      "alpha": bool(bsdf and bsdf.inputs.get("Alpha") and bsdf.inputs["Alpha"].is_linked),
+                      # a game mesh's own material (.nif imported with PyNifly): kept as it is
+                      "game_bgsm": str(mat.get("BSLSP_Shader_Name", "") or "") if mat else "",
+                      "game_tex": str(mat.get("BSShaderTextureSet_Diffuse", "") or "") if mat else ""})
     out.append({
         "slots": slots,
         "name": o.name,
