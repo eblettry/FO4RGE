@@ -715,7 +715,19 @@ def robco_adds(data):
                     nt, na = norm(t), norm(a)
                     if nt and na:
                         out.append(f"{nt}>{na}")
-    return out
+    return out + [a for a in runtime_adds(data) if a not in out]
+
+
+# tabs an F4SE plugin adds to a workshop menu while the game runs, which no plugin record or RobCo
+# Patcher ini shows: (plugin that holds the tab, menu list, tab keyword)
+RUNTIME_TABS = [
+    ("B21_Vehicles.esp", "fallout4.esm|106DA2", "C14"),     # Fusion Vehicles: Vehicles, in the main menu
+]
+
+
+def runtime_adds(data):
+    return [f"{menu}>{esp.lower()}|{kw}" for esp, menu, kw in RUNTIME_TABS
+            if os.path.isfile(os.path.join(data, esp))]
 
 
 def robco_lines(data):
