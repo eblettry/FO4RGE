@@ -1558,11 +1558,42 @@ if BOATS and pts:
         tree = _boat_tree()
         cush = seat[2] + SIT_DROP
         hit = tree.ray_cast(Vector((seat[0], seat[1], cush + 20)), Vector((0, 0, 1)))
-        roof = round(hit[0].z - seat[2], 1) if hit[0] is not None and hit[0].z - cush < 90 else None
+        # (the roof's own height in the model: Fusion Vehicles takes the seat's height off it itself)
+        roof = round(hit[0].z, 1) if hit[0] is not None and hit[0].z - cush < 90 else None
         info = dict(car=True, wheels=car_wheels, lamps=lamps, seat=[round(v, 2) for v in seat],
                     half_beam=round(half_beam, 1), half_length=round(half_length, 1), height=round(hi[2] - lo[2], 1))
         if roof:
             info["roof"] = roof
+        # the feet on the floor ahead of the seat, the legs as stretched as the seat is low (a buggy's
+        # bucket seat against a chair's), for Fusion Vehicles to bend the legs to: else the sitting
+        # animation's feet go through a floor that is higher than a chair's
+        feet = []
+        for sx in (-8.0, 8.0):
+            f_ = None
+            for k in range(12):
+                hz = max(5.0, cush - (f_[2] if f_ else lo[2]))
+                fy = seat[1] + math.sqrt(max(0.0, 51.0 ** 2 - min(hz, 50.0) ** 2))
+                z_, hit = cush - 8, (None,)
+                for _ in range(20):                          # the first surface facing up (not a tube's underside)
+                    hit = tree.ray_cast(Vector((seat[0] + sx, fy, z_)), Vector((0, 0, -1)))
+                    if hit[0] is None or hit[1].z > 0.5:
+                        break
+                    z_ = hit[0].z - 0.05
+                if hit[0] is None or cush - hit[0].z > 70:
+                    f_ = None
+                    break
+                nf = [round(seat[0] + sx, 1), round(fy, 1), round(hit[0].z + 3, 1)]
+                if f_ and abs(nf[1] - f_[1]) < 0.5:
+                    f_ = nf
+                    break
+                f_ = nf
+            feet.append(f_)
+        if all(feet):
+            info["feet"] = feet
+            log(f"{VK}: the driver's feet on the floor at {feet[0][1]:.1f} (y), {feet[0][2]:.1f} and {feet[1][2]:.1f} (z): "
+                "their legs bend to them")
+        else:
+            log(f"{VK}: no floor found ahead of the seat: the driver's feet stay where the sitting animation puts them")
         if abs(seat[0]) > 8:
             info["passenger"] = [round(-2 * seat[0] * 0.0142875, 3), 0.0, 0.0]
     if steering:
@@ -1573,7 +1604,7 @@ if BOATS and pts:
         json.dump({mkey: info}, f)
     if CAR:
         log(f"vehicle: {2 * half_length / 70:.2f} m long, {2 * half_beam / 70:.2f} m wide, {(hi[2] - lo[2]) / 70:.2f} m "
-            f"tall; {len(info['wheels'])} wheels" + (f"; roof {info['roof']:.0f} units over the seat" if info.get("roof") else
+            f"tall; {len(info['wheels'])} wheels" + (f"; roof {info['roof'] - seat[2] - SIT_DROP:.0f} units over the cushion" if info.get("roof") else
                                                        "; open top (no roof over the driver)")
             + ("; a passenger seat beside the driver" if info.get("passenger") else ""))
     else:

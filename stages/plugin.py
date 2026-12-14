@@ -237,6 +237,8 @@ def car_entry(ob, m, plugin_name, ids, skins, pc):
         rider["roof"] = m["roof"]
     if m.get("steering"):
         rider["steering"] = dict(m["steering"], turn_deg=80.0)
+    if m.get("feet"):
+        rider["feet"] = {"left": m["feet"][0], "right": m["feet"][1]}
     v["rider"] = rider
     if m.get("passenger"):
         v["seats"] = [{"offset": [0.0, 0.0, 0.0]}, {"offset": m["passenger"]}]
