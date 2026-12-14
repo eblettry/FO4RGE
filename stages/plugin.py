@@ -715,6 +715,12 @@ def _hash(path):
 
 def run(cfg, pdir, tools, script_only=False):
     merge_target.said = False
+    for _k, _lbl in (("file", "Plugin file"), ("merge_into", "Add to existing plugin"), ("start_from", "Plugin to update")):
+        _v = str((cfg.get("plugin") or {}).get(_k, "") or "").strip()
+        if _v and os.path.splitext(_v)[1].lower() not in (".esp", ".esl", ".esm"):
+            print(f"[plugin] !! {_lbl} is '{_v}': a plugin's name ends in .esp, .esl or .esm "
+                  f"(e.g. {os.path.basename(_v)}.esp); FO4Edit won't load it otherwise")
+            return 1
     sp = submenu_problem(cfg.get("plugin") or {})
     if sp:
         print(f"[plugin] !! {sp}")
