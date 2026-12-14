@@ -281,6 +281,17 @@ def generate(cfg, pdir, result_path, ini_dir):
         if ob.get("type", "static") not in SIGS:
             raise SystemExit(f"[plugin] !! {ob.get('name')}: type '{ob.get('type')}' isn't supported yet "
                              f"(use one of: {', '.join(SIGS)})")
+    # objects the Model step sets up (seats, doors, lights...) must use the mesh it makes
+    _out = str(cfg.get("nif", {}).get("output", ""))
+    _outs = {_out.replace("/", "\\").lower(),
+             (os.path.splitext(_out)[0] + "_bob.nif").replace("/", "\\").lower()}
+    for ob in pc.get("objects", []):
+        if (_out and ob.get("type", "static") not in ("static", "container")
+                and str(ob.get("model", "")).replace("/", "\\").lower() not in _outs):
+            raise SystemExit(f"[plugin] !! {ob.get('static')}: its Mesh is {ob.get('model')}, but the Model "
+                             f"section's Mesh path is {_out}. A {ob.get('type')} is set up by the Model step "
+                             "(seats, wheel, collision...) only in the mesh it makes: give both the same path, "
+                             "then build again from the Model step")
     mc = cfg.get("materials", {})
     L = []
     L.append(f"  ForgeBegin({q(pc['file'])}, {'True' if pc.get('esl', True) else 'False'}, {q(result_path)});")
