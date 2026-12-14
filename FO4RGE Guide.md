@@ -166,6 +166,7 @@ FO4RGE puts the seats or sleeping spots for you, spread evenly along the model. 
 - **Mount:** floor, wall or ceiling. Ceiling lights hang from their top.
 - **Light colour:** `warm`, `white`, `cool`, `yellow`, `red`, `green`, `blue`, `#ffcc88` or `R, G, B`.
 - In the Meshes table, tick **Glow** for the parts that should glow (bulb, tube, lampshade).
+- To make a glowing part flash (beacons, warning lights), tick **Blink**. **Blink pattern** is *double* (two quick flashes, like emergency beacons), *flash* (on half the time) or *strobe* (one short flash); **Blink every (s)** is the time from one flash to the next.
 - For screens, gauges and signs, also tick **Glow keeps texture**: the part glows in its texture's own colours instead of plain white. Use a low Glow strength, such as 1.5.
 
 ### Switches
@@ -197,6 +198,8 @@ Settings:
 - **Hull top (m):** how high the collision goes above the keel. Empty = the top of the hull's widest part (the gunwale, or a RIB's tubes). Consoles, seats and masts above it are left out, as Fusion Vehicles asks.
 
 FO4RGE finds the driver's seat by looking down the middle of the boat, a little behind centre, for a cushion 20 to 60 units (0.3 to 0.85 m) above the deck. The log says what it found. To choose yourself, put an empty named **Seat** (or Helm) on the cushion in your blend. Your own collision object works too: FO4RGE turns it into one convex hull.
+
+**Steering wheel and propellers that move:** give the steering wheel's mesh a name with *Wheel*, *Steering* or *Helm* in it, and each propeller's a name with *Prop* or *Screw* in it, and list them in the Meshes table. FO4RGE puts each one in its own node (`SteeringWheel`, `B21Veh_Propeller`, or `B21Veh_PropellerL` and `B21Veh_PropellerR` for twin outboards) and adds them to the catalog. Fusion Vehicles then turns the wheel as you steer, with the driver's hands on the rim, and spins the propellers as you drive. Each part turns about its origin, so in Blender set the origin at the wheel's hub and at each propeller's hub (Object > Set Origin > Origin to 3D Cursor). Without one, FO4RGE uses the middle of the part.
 
 To fine-tune how it handles (turning, thrust, draft), edit the catalog file; its settings are explained in Fusion Vehicles' [vehicle reference](https://github.com/Bryant-21/b21_vehicles/blob/main/docs/CUSTOM_VEHICLES.md). FO4RGE writes it again on every build, so changes you make there are replaced by the next build. (Don't copy it under another name: two catalogs listing the same boat clash.)
 

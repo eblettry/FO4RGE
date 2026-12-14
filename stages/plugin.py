@@ -238,6 +238,16 @@ def write_boat_catalog(cfg, result_path, out_data, plugin_name):
                          "aerodynamics": {"drag_coefficient": 0.0, "lift_coefficient": 0.0,
                                           "extra_gravity": [0.0, 0.0, 0.0]},
                          "velocity_damper": {"normal_spin_damping": 0.0, "collision_threshold": 100.0}}}
+        if m.get("propeller_spin"):            # propellers that turn as you drive
+            ps = m["propeller_spin"]
+            spin = {"axis": ps[0]["axis"], "rpm": 600.0}
+            if len(ps) == 1:
+                spin["node"] = ps[0]["node"]
+            else:
+                spin["nodes"] = [p["node"] for p in ps]
+            v["boat"]["propeller_spin"] = spin
+        if m.get("steering"):                  # the steering wheel turns, the driver's hands on it
+            v["rider"] = {"lean_deg_per_g": 0.0, "steering": m["steering"]}
         if fuel == "none":
             v["fuel"] = False
         else:

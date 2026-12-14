@@ -13,7 +13,7 @@ What it sets up before export (all learned from PyNifly 30.4's own imports):
   * optional height offset (game units) for meshes and collision
 """
 import bpy, os, re, sys, math, tomllib
-from mathutils import Matrix
+from mathutils import Matrix, Vector
 
 args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 if not args:
@@ -732,6 +732,37 @@ for sh in nif["shapes"]:
     else:
         SHAPES.append(sh)
 
+# Boats: a steering wheel and propellers that Fusion Vehicles turns while you drive. Meshes named
+# like a steering wheel (Wheel, Steering, Helm) or a propeller (Prop, Propeller, Screw) each go in
+# a node at their pivot: the object's origin if you set one, else the middle of the part.
+BOAT_PARTS = {}                                 # forge_moving id -> dict(kind, pivot, name)
+_STEER_RE = re.compile(r"(steer|helm|(^|[^a-z])wheel)", re.I)
+_PROP_RE = re.compile(r"(prop|screw)", re.I)
+
+
+def _boat_part(o):
+    """remember a boat's steering wheel or propeller before its transform is baked"""
+    if not BOATS or o.name.lower().startswith("boatwheel"):
+        return
+    kind = "steer" if _STEER_RE.search(o.name) else "prop" if _PROP_RE.search(o.name) else None
+    if not kind:
+        return
+    if kind == "steer" and any(p["kind"] == "steer" for p in BOAT_PARTS.values()):
+        log(f"boat: {o.name} looks like a second steering wheel; only the first one turns")
+        return
+    mw = o.matrix_world
+    if mw.translation.length > 1e-4:
+        piv = shift @ mw.translation
+        how = "its origin"
+    else:
+        ws = [shift @ (mw @ v.co) for v in o.data.vertices]
+        piv = Vector(tuple((min(w[i] for w in ws) + max(w[i] for w in ws)) / 2 for i in range(3)))
+        how = "its middle (set its origin at the hub to choose)"
+    pid = 101 + len(BOAT_PARTS)
+    o["forge_moving"] = pid
+    BOAT_PARTS[pid] = dict(kind=kind, pivot=tuple(piv), src=o.name, how=how)
+
+
 for sh in SHAPES:
     if sh.get("glow"):                          # its own glowing copy of the material (materials stage)
         _mp = sh["material"]
@@ -749,6 +780,7 @@ for sh in SHAPES:
         log(f"split {sh['object']} slot {slot} -> {o.name}: {len(o.data.polygons)} faces")
     src_slot = int(sh.get("material_slot", 0))
     src_mat = o.material_slots[src_slot].material if src_slot < len(o.material_slots) else None
+    _boat_part(o)
     bake_transform(o)
     fix_uvs(o, src_mat)
     # Triangulate here, the way Blender's viewport does: PyNifly's own triangulation gets faces
@@ -836,6 +868,46 @@ for sh in SHAPES:
             bsdf.inputs["Emission Strength"].default_value = mult
         log(f"{o.name}: glows, colour {tuple(round(c, 2) for c in rgb)} x{mult}"
             + ("" if sh.get("glow_strength") else " (Glow strength is empty in the Meshes table: default 20)"))
+        if sh.get("blink") and bsdf is not None:
+            # blinking: the glow's strength is animated; PyNifly writes it as a looping
+            # BSLightingShaderPropertyFloatController (Emissive Multiple) on the part's shader
+            try:
+                period = max(0.2, float(sh.get("blink_period") or 1.0))
+            except (TypeError, ValueError):
+                period = 1.0
+            _sc = bpy.context.scene
+            _fps = _sc.render.fps / (_sc.render.fps_base or 1.0)
+            pattern = (sh.get("blink_pattern") or "double").lower()
+            # (time as a share of the period, on?)
+            steps = {"flash": [(0, 1), (0.5, 0)],
+                     "double": [(0, 1), (0.1, 0), (0.2, 1), (0.3, 0)],
+                     "strobe": [(0, 1), (0.08, 0)]}.get(pattern, [(0, 1), (0.5, 0)])
+            bsdf.name = "Lighting"                      # PyNifly maps this node's Emission Strength
+            inp = bsdf.inputs["Emission Strength"]
+            # PyNifly writes linear keys, so each switch is a pair of keys a hair apart: on and off snap
+            keys, prev = [], steps[-1][1]
+            for t, on in steps:
+                if t > 0:
+                    keys.append((t * period * _fps - 0.05, prev))
+                keys.append((t * period * _fps, on))
+                prev = on
+            keys += [(period * _fps - 0.05, prev), (period * _fps, steps[0][1])]
+            for fr, on in keys:
+                inp.default_value = mult if on else 0.0
+                inp.keyframe_insert("default_value", frame=1 + fr)
+            ad = m.node_tree.animation_data
+            if ad and ad.action:
+                ad.action.use_cyclic = True             # loops for ever (PyNifly: cycle type LOOP)
+                for lay in ad.action.layers:
+                    for strip in lay.strips:
+                        for bag in strip.channelbags:
+                            for fc in bag.fcurves:
+                                # PyNifly reads the socket by name, Blender writes its index
+                                fc.data_path = 'nodes["Lighting"].inputs["Emission Strength"].default_value'
+                                for kp in fc.keyframe_points:
+                                    kp.interpolation = "CONSTANT"
+            inp.default_value = mult
+            log(f"{o.name}: blinks ({pattern}, every {period:g} s)")
     wanted[o.name] = (bgsm, sh.get("alpha_flags"))
     same[o.name] = (bgsm.lower(), sh.get("alpha_flags"), sh.get("alpha_threshold", 128), tex.lower(),
                     bool(sh.get("cast_shadows", True)), int(o.get("forge_moving", 0)))
@@ -1224,9 +1296,85 @@ if BOATS and pts:
         bpy.context.scene.collection.objects.link(e)
         e.location = (round(sx * 0.6 * half_beam, 1), round(sy * 0.6 * half_length, 1), round(draft, 1))
         boat_objs.append(e)
+    # the steering wheel and propellers: each in its node at its pivot, for Fusion Vehicles to turn
+    steering, props = None, []
+
+    def _part_node(name, pid, piv):
+        shp = [n for n in wanted if objs[n].get("forge_moving") == pid]
+        if not shp:
+            return None, []
+        old = objs.get(name)
+        if old is not None:
+            objs.remove(old)
+        node = objs.new(name, None)
+        bpy.context.scene.collection.objects.link(node)
+        node.parent = root
+        node.location = piv
+        vs = []
+        for n in shp:
+            o = objs[n]
+            o.data.transform(Matrix.Translation(tuple(-c for c in piv)) @ o.matrix_world)
+            o.parent = node
+            o.matrix_parent_inverse = Matrix.Identity(4)
+            o.matrix_basis = Matrix.Identity(4)
+            vs += [v.co.copy() for v in o.data.vertices]
+        boat_objs.append(node)
+        return node, vs
+
+    def _thin_axis(vs):
+        """the direction the part is thinnest in (a wheel's or propeller's turning axis), pointing forward"""
+        import numpy as np
+        a = np.array([tuple(v) for v in vs], float)
+        a -= a.mean(0)
+        w, vec = np.linalg.eigh(a.T @ a)
+        ax = Vector(tuple(vec[:, 0]))
+        if ax.y < 0 or (abs(ax.y) < 1e-6 and ax.z > 0):
+            ax = -ax
+        # small sideways leanings come from knobs and blade pitch, not the shaft: square them off
+        ax = Vector(tuple(0.0 if abs(c) < 0.12 else c for c in ax.normalized()))
+        return ax.normalized()
+
+    for pid, bp in sorted(BOAT_PARTS.items()):
+        if bp["kind"] == "steer":
+            node, vs = _part_node("SteeringWheel", pid, bp["pivot"])
+            if node is None:
+                continue
+            ax = _thin_axis(vs)
+            up = Vector((0, 0, 1)) - ax * ax.z
+            up = up.normalized() if up.length > 1e-6 else Vector((0, 1, 0))
+            rt = ax.cross(up).normalized()
+            rad = max((v - ax * v.dot(ax)).length for v in vs) * 0.92
+            hand = lambda sgn: [round(c, 1) for c in (rt * (sgn * math.cos(math.radians(20)) * rad)
+                                                       + up * (math.sin(math.radians(20)) * rad))]
+            steering = dict(node="SteeringWheel", axis=[round(c, 3) for c in ax], turn_deg=90.0,
+                            left_hand=hand(-1), right_hand=hand(1))
+            log(f"boat: steering wheel {bp['src']} turns in node SteeringWheel at "
+                f"{', '.join(f'{c:.1f}' for c in bp['pivot'])} ({bp['how']}), about "
+                f"{', '.join(f'{c:.2f}' for c in ax)}; rim radius {rad / 0.92:.1f}, hands at 10 and 2 o'clock")
+            sd = (Vector(bp["pivot"]) - Vector((seat[0], seat[1], seat[2] + SIT_DROP + 25))).length
+            if sd > 60:
+                log(f"boat: note: the wheel is {sd / 70:.2f} m from the driver's shoulders; if the arms look "
+                    "stretched in game, move the Seat empty closer")
+    pp = [(pid, bp) for pid, bp in sorted(BOAT_PARTS.items()) if bp["kind"] == "prop"]
+    for k, (pid, bp) in enumerate(sorted(pp, key=lambda q: q[1]["pivot"][0])):
+        name = ("B21Veh_Propeller" if len(pp) == 1 else
+                ("B21Veh_PropellerL", "B21Veh_PropellerR")[k] if len(pp) == 2 else f"B21Veh_Propeller{k + 1}")
+        node, vs = _part_node(name, pid, bp["pivot"])
+        if node is None:
+            continue
+        props.append(dict(node=name, pivot=[round(c, 1) for c in bp["pivot"]], axis=[round(c, 3) for c in _thin_axis(vs)]))
+        log(f"boat: propeller {bp['src']} spins in node {name} at {', '.join(f'{c:.1f}' for c in bp['pivot'])} ({bp['how']})")
+    if props:
+        push = [round(sum(p["pivot"][i] for p in props) / len(props), 1) for i in range(3)]
+    else:
+        push = [0.0, round(lo[1] + 5, 1), 5.0]
     info = dict(half_beam=round(half_beam, 1), half_length=round(half_length, 1), draft=draft,
-                hull_top=round(hull_top, 1), propeller=[0.0, round(lo[1] + 5, 1), 5.0],
+                hull_top=round(hull_top, 1), propeller=push,
                 seat=[round(v, 2) for v in seat], height=hi[2] - lo[2])
+    if steering:
+        info["steering"] = steering
+    if props:
+        info["propeller_spin"] = props
     with open(os.path.join(bdir, "forge_boat.json"), "w") as f:
         json.dump({mkey: info}, f)
     log(f"boat: {2 * half_length / 70:.2f} m long, {2 * half_beam / 70:.2f} m wide, draft {draft / 70:.2f} m "
@@ -1944,6 +2092,17 @@ if BOATS:
                  f"({rb.type if rb else None}, keyframed {rb.kinematic if rb else None}, layer {gp.filter_hex if gp else '?'})")
     if not _miss and _bc and not errors:
         log("boat: BoatWheel nodes and a moving ANIMSTATIC collision in the nif")
+        try:
+            with open(os.path.join(BUILD, "_work", "forge_boat.json")) as _f:
+                _bi = json.load(_f).get(mkey, {})
+        except (OSError, ValueError):
+            _bi = {}
+        for _nn in ([_bi["steering"]["node"]] if _bi.get("steering") else []) + [p["node"] for p in _bi.get("propeller_spin", [])]:
+            _no = objs.get(_nn)
+            if _no is None or not [c for c in _no.children if c.type == "MESH"]:
+                fail(f"boat: node {_nn} missing in the nif, or nothing under it")
+        if _bi.get("steering") or _bi.get("propeller_spin"):
+            log("boat: steering wheel and propeller nodes in the nif, with their parts under them")
 if col is not None:
     c = [o for o in objs if o.get("pynRigidBody")]
     if not c:

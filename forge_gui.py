@@ -92,6 +92,12 @@ SECTIONS = [
               help="lights: this part glows (bulb, tube, lampshade); it gets its own <material>_glow.bgsm"),
             F("glow_strength", "Glow strength", "float", width=8,
               help="how bright a Glow part is; empty = 20 (about like vanilla lights). Lower is dimmer"),
+            F("blink", "Blink", "bool", default=False,
+              help="a Glow part flashes on and off all the time (beacons, warning lights)"),
+            F("blink_pattern", "Blink pattern", "choice", choices=["", "double", "flash", "strobe"],
+              help="double (empty) = two quick flashes, as emergency beacons; flash = on half the time; strobe = one short flash"),
+            F("blink_period", "Blink every (s)", "float", width=6,
+              help="seconds from one flash (or pair of flashes) to the next; empty = 1"),
             F("glow_keep", "Glow keeps texture", "bool", default=False,
               help="screens, gauges, signs: the part glows in its own texture's colours (bright parts glow, "
                    "dark parts stay dark). Off: it glows plain white, like a bulb. Use a low Glow strength, e.g. 1.5"),
