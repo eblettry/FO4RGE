@@ -18,7 +18,9 @@ Watch FO4RGE take a model into the game, step by step: **[FO4RGE tutorial on You
 
 Statics, containers, furniture, beds, lights, power switches and doors: swinging, sliding, lifting, sectional garage doors and doors with their own animation, single or double.
 
-Boats you can drive with [Fusion Vehicles](https://github.com/Bryant-21/b21_vehicles): FO4RGE makes the model, the furniture record and the vehicle's catalog file.
+Boats you can drive with [Fusion Vehicles](https://github.com/Bryant-21/b21_vehicles): FO4RGE makes the model, the furniture record and the vehicle's catalog file. It finds the driver's seat, lets the driver reach the wheel, turns the steering wheel as you steer and spins the propellers as you drive. Skins become paint jobs in Fusion Vehicles' Customize menu.
+
+Glowing parts can keep their texture's colours (screens, gauges) and blink (beacons, warning lights).
 
 ## Getting it
 
