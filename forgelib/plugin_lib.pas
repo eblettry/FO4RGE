@@ -5,7 +5,7 @@ unit ForgePlugin;
 
 var
   plugin, kw, menuList, subList: IInterface;
-  tabShared: boolean;
+  tabShared, tabOwner, tabIconSkip: boolean;
   placeKind, placeFile, placeHex, placeLabel: string;
   robcoSL, logSL, compNames, compCounts, seatX, seatY, seatZ, seatH, perkList, propAV, propVal: TStringList;
   problems: integer;
@@ -1312,6 +1312,25 @@ begin
   Remove(t);
 end;
 
+// an icon (an Art Object tagged with the tab) already shows the tab
+function TabHasIcon(t: IInterface): boolean;
+var
+  g, a, kws: IInterface;
+  i, j: integer;
+begin
+  Result := False;
+  g := GroupBySignature(plugin, 'ARTO');
+  for i := 0 to ElementCount(g) - 1 do begin
+    a := ElementByIndex(g, i);
+    kws := ElementByPath(a, 'KWDA');
+    for j := 0 to ElementCount(kws) - 1 do
+      if Assigned(LinksTo(ElementByIndex(kws, j))) and (FormID(LinksTo(ElementByIndex(kws, j))) = FormID(t)) then begin
+        Result := True;
+        Exit;
+      end;
+  end;
+end;
+
 // a tab of this name already in the plugin (another project added to it made it): Nil if none
 function TabNamed(nm: string; notThis: IInterface): IInterface;
 var
@@ -1336,6 +1355,7 @@ var
   c: IInterface;
 begin
   tabShared := False;
+  tabIconSkip := False;
   if placeKind = 'category' then begin
     c := FindPlaced('KYWD', placeFile, placeHex);
     if not Assigned(c) then begin
@@ -1354,10 +1374,13 @@ begin
   if Assigned(c) then begin                 // the same tab as the plugin's other objects: one tab, not two
     if Assigned(kw) then DropTab(kw);       // this project's own copy of it, from an earlier build
     kw := c;
-    tabShared := True;
+    tabIconSkip := TabHasIcon(kw);
     Say('tab "' + nm + '" is already in this plugin (' + EditorID(kw) + ' id ' + LocalHex(kw) +
         '): these objects go in it too');
-    Exit;
+    if not tabOwner then begin              // added to the plugin: the plugin's own project puts it in the menu
+      tabShared := True;
+      Exit;
+    end;
   end;
   if not Assigned(kw) then kw := NewRec('KYWD', edid);
   if not Assigned(ElementByPath(kw, 'FULL')) then Add(kw, 'FULL', True);
@@ -1502,7 +1525,7 @@ end;
 procedure MakeTabIcon(edid, mesh: string);
 begin
   if placeKind = 'category' then Exit;          // an existing category keeps its own icon
-  if tabShared then Exit;                       // a shared tab keeps the icon it has
+  if tabShared or tabIconSkip then Exit;        // a shared tab keeps the icon it has
   if Assigned(MakeArt(edid, mesh, '', True)) then Say('tab icon ' + edid + ' -> ' + mesh);
 end;
 

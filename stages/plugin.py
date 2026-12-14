@@ -506,6 +506,8 @@ def generate(cfg, pdir, result_path, ini_dir):
     if place.get("kind") in ("list", "category") and place.get("file") and place.get("id"):
         L.append(f"    SetPlace({q(place['kind'])}, {q(place['file'])}, {q(place['id'])}, "
                  f"{q(place.get('label', ''))});")
+    # the plugin's own project puts its tab in the menu; one added to the plugin shares a tab of the same name
+    L.append(f"    tabOwner := {'False' if pc.get('merge_into') else 'True'};")
     L.append(f"    MakeTab({q(tab['keyword'])}, {q(tab['name'])}, {q(pc.get('menu', 'Decorations'))});")
     if tab.get("icon"):
         L.append(f"    MakeTabIcon({q(tab['icon'])}, {q(tab.get('icon_mesh', pc['objects'][0]['model']))});")

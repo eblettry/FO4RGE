@@ -257,7 +257,7 @@ Set **Type** to `door` and choose how it opens in **Opens by**.
 
 ## 9. Several objects in one plugin
 
-**Add to existing plugin** (Plugin section) puts this project's objects into a plugin you already have instead of one of its own. Give it the same **Tab name** as a tab already in that plugin and its objects go in that tab, so you get one tab, not two of the same name. Press **Pick…** to choose:
+**Add to existing plugin** (Plugin section) puts this project's objects into a plugin you already have instead of one of its own. Give it the same **Tab name** as a tab already in that plugin and its objects go in that tab, so you get one tab, not two of the same name. The plugin's own project is the one that puts that tab in the workshop menu, so build it at least once after the others. Press **Pick…** to choose:
 
 - **Your FO4RGE projects:** a plugin another project builds. FO4RGE adds to that project's own copy, so its next build keeps your objects. The picker shows its release name, e.g. `DoorsMerged.esp (built as WoodDoor.esp)`.
 - **In your Data folder:** any other plugin. FO4RGE copies it to `projects\plugins` and adds to the copy, never to the file in Data: a mod manager doesn't remove a file changed behind its back, so it would stay in Data after you uninstall the mod and keep loading. Install what you build through your mod manager.
