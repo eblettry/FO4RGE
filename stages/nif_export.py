@@ -822,7 +822,7 @@ for sh in SHAPES:
     # Vertex colours (Maya files often carry some) multiply the texture in game, though Blender's
     # viewport doesn't show them: drop them unless the shape asks to keep them.
     cols = o.data.color_attributes
-    if len(cols) and not sh.get("vertex_colors", False):
+    if len(cols) and not sh.get("vertex_colors", bool(sh.get("game_material"))):
         c = cols.active_color or cols[0]
         try:
             vals = [0.0] * (4 * len(c.data))
@@ -938,6 +938,15 @@ for sh in SHAPES:
                                     kp.interpolation = "CONSTANT"
             inp.default_value = mult
             log(f"{o.name}: blinks ({pattern}, every {period:g} s)")
+    if sh.get("game_material") and src_mat is not None:
+        # a game mesh's own material, exactly as it was: its shader (lit or effect), flags (a decal's),
+        # see-through and texture paths. FO4RGE's own settings above would turn a decal into a plain
+        # surface that hides in the one under it
+        o.data.materials.clear()
+        o.data.materials.append(src_mat)
+        bpy.data.materials.remove(m)
+        bgsm = str(src_mat.get("BSLSP_Shader_Name", "") or "")
+        tex = "game:" + src_mat.name                 # merged only with shapes of this very material
     wanted[o.name] = (bgsm, sh.get("alpha_flags"))
     same[o.name] = (bgsm.lower(), sh.get("alpha_flags"), sh.get("alpha_threshold", 128), tex.lower(),
                     bool(sh.get("cast_shadows", True)), int(o.get("forge_moving", 0)))
@@ -1029,7 +1038,7 @@ if nif.get("merge", True) and len(wanted) > 1:
                 poly.material_index = 0
             while len(target.data.materials) > 1:
                 target.data.materials.pop(index=len(target.data.materials) - 1)
-            base = os.path.splitext(key[0].split("\\")[-1])[0]
+            base = os.path.splitext(key[0].split("\\")[-1])[0] or str(key[3]).split(":")[-1].split("\\")[-1] or "shape"
             target.name = f"{base}_{bi + 1}" if len(batches) > 1 else base
             for n in batch:
                 wanted.pop(n, None)
