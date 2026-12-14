@@ -1338,8 +1338,8 @@ def _find_car_seat(half_beam, half_length):
         px, py, pz = st["pivot"]
     else:
         px, py, pz = -0.45 * half_beam, 0.25 * half_length, lo[2] + 0.6 * (hi[2] - lo[2])
-    best = []                                    # (y, cushion z) behind the wheel
-    for k in range(60):
+    best = []                                    # (y, cushion z) behind the wheel, within about a metre
+    for k in range(32):
         y = py - 12 - 2 * k
         hs = [h for h in ups(px, y) if pz - 60 <= h <= pz - 12]
         if hs:

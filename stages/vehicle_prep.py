@@ -167,6 +167,59 @@ else:
         bm.free()
         return p
 
+    # the steering wheel, when no part is named so: a thin full ring, tilted towards the driver,
+    # between the axles and above them (engine pulleys, springs and lamps are flat, sideways or at the ends)
+    steer_cut = None
+    if WHEELS and not any(re.search(r"steer|helm", " ".join([o.name] + [sl.material.name for sl in o.material_slots
+                                                                     if sl.material]), re.I) for o in _all):
+        import numpy as _np
+        _hubs = [(w["lo"] + w["hi"]) / 2 for w in WHEELS]
+        _sa = 1 if (max(h.y for h in _hubs) - min(h.y for h in _hubs)) >= (max(h.x for h in _hubs) - min(h.x for h in _hubs)) else 0
+        _a0, _a1 = min(h[_sa] for h in _hubs), max(h[_sa] for h in _hubs)
+        _top_hub = max(w["hi"].z for w in WHEELS)
+        _Lv = max(_hi[_sa] - _lo[_sa], 1e-6)
+        best = None
+        for o in _all:
+            mw = o.matrix_world
+            for fs, lo_, hi_ in ISL[o.name]:
+                if (o.name, min(fs)) in taken:
+                    continue
+                c_ = (lo_ + hi_) / 2
+                if not (_a0 + 0.1 * (_a1 - _a0) <= c_[_sa] <= _a1 - 0.1 * (_a1 - _a0)) or c_.z < _top_hub * 0.9:
+                    continue
+                vi = {v for i in fs for v in o.data.polygons[i].vertices}
+                if len(vi) < 24:
+                    continue
+                P = _np.array([tuple(mw @ o.data.vertices[i].co) for i in vi])
+                Q = P - P.mean(0)
+                ev, evec = _np.linalg.eigh(Q.T @ Q)
+                pr = Q @ evec
+                ext = pr.max(0) - pr.min(0)
+                D = (ext[1] + ext[2]) / 2
+                if not (0.035 * _Lv <= D <= 0.12 * _Lv) or ext[0] > 0.3 * D or ext[1] < 0.8 * ext[2]:
+                    continue
+                nrm = evec[:, 0]
+                if abs(nrm[1 - _sa]) > 0.4 or abs(nrm[_sa]) < 0.3 or abs(nrm[2]) < 0.2:
+                    continue                              # not tilted towards the driver
+                u = pr[:, 1:]
+                mid = (u.max(0) + u.min(0)) / 2
+                rr = _np.linalg.norm(u - mid, axis=1)
+                out_ = u[rr > 0.7 * rr.max()] - mid
+                sec = len(set((((_np.arctan2(out_[:, 1], out_[:, 0]) + math.pi) / (2 * math.pi) * 12).astype(int) % 12).tolist()))
+                if sec < 11:
+                    continue
+                if best is None or len(vi) > best[0]:
+                    best = (len(vi), o.name, fs, lo_, hi_, D)
+        if best:
+            _, on, fs, lo_, hi_, D = best
+            fs = set(fs)
+            sl_ = 0.1 * max(hi_ - lo_)
+            for fs2, lo2, hi2 in ISL[on]:                 # its spokes and hub
+                if (on, min(fs2)) not in taken and all(lo2[k] >= lo_[k] - sl_ and hi2[k] <= hi_[k] + sl_ for k in range(3)):
+                    fs |= fs2
+            steer_cut = (on, fs, (lo_ + hi_) / 2)
+            log(f"vehicle: steering wheel: the ring in {on} at {', '.join(f'{v:.1f}' for v in (lo_ + hi_) / 2)}, "
+                f"{D:.1f} across (no part is named Steering wheel; name it so in Blender to choose)")
     lens = {}
     for pid, rx in ((301, lambda n: bool(n) and bool(_HEAD_RE.search(n))), (302, lambda n: bool(n) and bool(_TAIL_RE.search(n)))):
         for o in _all:
@@ -184,6 +237,8 @@ else:
     for pid, d in lens.items():
         for on, fs in d.items():
             cut_from.setdefault(on, []).append((pid, fs))
+    if steer_cut:
+        cut_from.setdefault(steer_cut[0], []).append((401, steer_cut[1]))
     for on, cuts in cut_from.items():
         o = objs[on]
         allf = set()
@@ -191,8 +246,14 @@ else:
             fs = fs - allf
             if not fs:
                 continue
-            p = _cut(o, fs, f"{on}_{'W%d' % (pid - 200) if pid < 300 else ('Lens' if pid == 301 else 'BrakeLens')}")
-            p["forge_moving"] = pid
+            p = _cut(o, fs, f"{on}_{'W%d' % (pid - 200) if pid < 300 else 'Lens' if pid == 301 else 'BrakeLens' if pid == 302 else 'SteeringWheel'}")
+            if pid == 401:                                # its origin at the ring's middle: what it turns about
+                mw_ = p.matrix_world.copy()
+                cl = mw_.inverted() @ steer_cut[2]
+                p.data.transform(Matrix.Translation(-cl))
+                p.matrix_world = mw_ @ Matrix.Translation(cl)
+            else:
+                p["forge_moving"] = pid
             rows_new.setdefault(on, []).append((p.name, pid))
             if pid < 300:
                 WHEEL_PIECES.add(p.name)
