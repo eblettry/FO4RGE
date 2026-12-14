@@ -1212,6 +1212,23 @@ if furn and pts:
 elif furn:
     fail("furniture: nothing to put seats on")
 SIT_DROP = 30.0     # a seated character's seat is this far above the chair marker (vanilla chairs, the vehicles' seats)
+SHOULDER_UP = 42.0  # a seated character's shoulders above the cushion, game units
+SHOULDER_HALF = 12.0
+ARM_REACH = 39.0    # shoulder to the middle of a gripping hand, at the 95% stretch Fusion Vehicles allows
+SEAT_EDGE = 4.0     # keep the marker this far behind the cushion's front edge
+
+
+def _boat_tree():
+    """a BVH of the shapes as they go in the nif (for looking down at seats)"""
+    from mathutils.bvhtree import BVHTree
+    V, P = [], []
+    for n in wanted:
+        me = objs[n].data
+        mw = objs[n].matrix_world
+        b = len(V)
+        V += [mw @ v.co for v in me.vertices]
+        P += [[b + i for i in pg.vertices] for pg in me.polygons]
+    return BVHTree.FromPolygons(V, P)
 
 
 def _find_boat_seat(half_length, hull_top):
@@ -1351,10 +1368,36 @@ if BOATS and pts:
             log(f"boat: steering wheel {bp['src']} turns in node SteeringWheel at "
                 f"{', '.join(f'{c:.1f}' for c in bp['pivot'])} ({bp['how']}), about "
                 f"{', '.join(f'{c:.2f}' for c in ax)}; rim radius {rad / 0.92:.1f}, hands at 10 and 2 o'clock")
-            sd = (Vector(bp["pivot"]) - Vector((seat[0], seat[1], seat[2] + SIT_DROP + 25))).length
-            if sd > 60:
-                log(f"boat: note: the wheel is {sd / 70:.2f} m from the driver's shoulders; if the arms look "
-                    "stretched in game, move the Seat empty closer")
+            # Fusion Vehicles leans the driver forward from the waist when the arms can't reach the
+            # rim (they hunch over the console): slide them forward on the cushion until they reach
+            piv = Vector(bp["pivot"])
+            hands = [piv + Vector(steering["left_hand"]), piv + Vector(steering["right_hand"])]
+
+            def short(sx, sy):
+                sh_z = seat[2] + SIT_DROP + SHOULDER_UP
+                return max((h - Vector((sx + sg * SHOULDER_HALF, sy + 2.0, sh_z))).length
+                           for h, sg in zip(hands, (-1, 1))) - ARM_REACH
+            gap = short(seat[0], seat[1])
+            if gap > 0:
+                cushion = seat[2] + SIT_DROP
+                tree = _boat_tree()
+                y = seat[1]
+                while short(seat[0], y) > 0:
+                    hit = tree.ray_cast(Vector((seat[0], y + 1.0 + SEAT_EDGE, cushion + 20)), Vector((0, 0, -1)))
+                    if hit[0] is None or abs(hit[0].z - cushion) > 4 or y + 1.0 - seat[1] > 40:
+                        break                           # the cushion's front edge
+                    y += 1.0
+                if y > seat[1]:
+                    log(f"boat: the wheel was {gap / 70:.2f} m out of the driver's reach: they sit "
+                        f"{(y - seat[1]) / 70:.2f} m further forward on the seat (y {y:.1f})")
+                    seat = (seat[0], round(y, 1), seat[2])
+                    markers[0] = (seat[0], seat[1], seat[2], 0.0)
+                    with open(os.path.join(bdir, "markers.json"), "w") as f:
+                        json.dump({mkey: [[round(v, 3) for v in mk] for mk in markers], "_auto": []}, f)
+                left = short(seat[0], seat[1])
+                if left > 0:
+                    log(f"boat: !! the wheel is still {left / 70:.2f} m out of the driver's reach: in game they'll "
+                        "lean forward to hold it. Bring the wheel nearer the seat in Blender (or the seat nearer)")
     pp = [(pid, bp) for pid, bp in sorted(BOAT_PARTS.items()) if bp["kind"] == "prop"]
     for k, (pid, bp) in enumerate(sorted(pp, key=lambda q: q[1]["pivot"][0])):
         name = ("B21Veh_Propeller" if len(pp) == 1 else
