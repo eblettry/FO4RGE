@@ -160,6 +160,20 @@ def run(cfg, pdir, tools):
 
     for k in sorted(glow_keys):
         problems.append(f"Glow on a part whose material {k}.bgsm isn't one of the material sets")
+    # every part's material must be one this step writes (a game mesh's own materials come with the game)
+    made = {key(os.path.join(st.get("dir", ""), st["name"])) for st in mc["set"]}
+    for sh in cfg.get("nif", {}).get("shapes", []):
+        if sh.get("game_material") or not sh.get("material"):
+            continue
+        k = key(sh["material"])
+        if k not in made:
+            mp = bs(sh["material"])
+            mp = mp[len("materials\\"):] if mp.lower().startswith("materials\\") else mp
+            mp = mp[:-5] if mp.lower().endswith(".bgsm") else mp
+            d, _, nm = mp.rpartition("\\")
+            problems.append(f"{sh['object']}'s material {sh['material']} isn't in the Materials table: add a row "
+                            f"named {nm} in folder {d or '(none)'}, with the textures it uses")
+            made.add(k)
 
     for st in sets:
         name, folder = st["name"], bs(st.get("dir", ""))

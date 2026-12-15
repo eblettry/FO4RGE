@@ -203,7 +203,7 @@ Settings:
 
 FO4RGE finds the driver's seat by looking down the middle of the boat, a little behind centre, for a cushion 20 to 60 units (0.3 to 0.85 m) above the deck. The log says what it found. To choose yourself, put an empty named **Seat** (or Helm) on the cushion in your blend. Your own collision object works too: FO4RGE turns it into one convex hull.
 
-**Headlights:** name a part **Headlight**, **Searchlight** or **Spotlight** (the lens glass, not its housing) and it lights up when you switch the headlights on (R in Fusion Vehicles); the beam starts there and shines over the bow. Without one, the beam starts at the bow and nothing on the model lights up. Give the lens a plain material of its own (not a glowing one): Fusion Vehicles makes it glow itself.
+**Headlights:** name a part **Headlight**, **Searchlight** or **Spotlight** (the lens glass, not its housing) and it lights up when you switch the headlights on (R in Fusion Vehicles); the beam starts there and shines over the bow. Without one, the beam starts at the bow and nothing on the model lights up. Give the lens a plain material of its own (not a glowing one): Fusion Vehicles makes it glow itself. Like every material, it needs a row in the Materials table; it can use another set's textures (e.g. a pale patch of your fittings texture).
 
 Followers ride standing on the deck. FO4RGE looks for open floor at the driver's deck height, inside the hull, with nothing overhead and room to stand, and picks the spots nearest the driver, in pairs, one each side. Dogmeat sits on the deck. To place them yourself, add empties named **PassengerStand** (on the deck, where they stand) or **Passenger** (on a cushion, where they sit); they work for vehicles too.
 
