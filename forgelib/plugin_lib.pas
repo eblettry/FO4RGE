@@ -385,6 +385,34 @@ begin
 end;
 
 // r, g, b, radius, fade: -1 = keep the vanilla light's value; fade is x 100
+// a vehicle's own headlight beam: a copy of the workshop spotlight's light (Fallout4.esm 22B18F,
+// the beam Fusion Vehicles uses) with its reach, cone and brightness changed. -1 keeps the vanilla value
+procedure MakeBeam(edid: string; radius, fov, mult: integer);
+var
+  rec, t: IInterface;
+begin
+  rec := Own('LIGH', edid);
+  if not Assigned(rec) then begin
+    t := RecordByFormID(GameMaster, $0022B18F, True);
+    if not Assigned(t) then begin
+      Problem(edid + ': the vanilla spotlight beam (Fallout4.esm 22B18F) was not found');
+      Exit;
+    end;
+    rec := wbCopyElementToFile(t, plugin, True, True);
+    if not Assigned(rec) then begin
+      Problem(edid + ': could not copy the vanilla spotlight beam');
+      Exit;
+    end;
+    SetElementEditValues(rec, 'EDID', edid);
+  end;
+  if radius > 0 then SetElementNativeValues(rec, 'DATA\Radius', radius);
+  if fov > 0 then SetElementNativeValues(rec, 'DATA\FOV', fov);
+  if mult > 0 then SetElementNativeValues(rec, 'FNAM',
+    GetElementNativeValues(RecordByFormID(GameMaster, $0022B18F, True), 'FNAM') * mult / 100);
+  Say('beam ' + edid + ': reach ' + GetElementEditValues(rec, 'DATA\Radius') + ' units, cone '
+      + GetElementEditValues(rec, 'DATA\FOV') + ' deg, brightness ' + GetElementEditValues(rec, 'FNAM'));
+end;
+
 procedure MakeLight(edid, nm, model, swap, templ, hint: string; powered, useBounds: boolean;
                     x1, y1, z1, x2, y2, z2, cr, cg, cb, radius, fade: integer);
 var

@@ -179,6 +179,33 @@ def boat_catalog_name(cfg):
     return f"FO4RGE_{stem}.json"
 
 
+def beam_args(ob):
+    """Beam reach (m), Beam angle (deg), Beam brightness (x vanilla) of a boat or vehicle row, as
+    (radius in game units, cone in degrees, brightness in %), -1 for what stays vanilla; None if all empty."""
+    out = []
+    for key, scale in (("beam_reach", 70), ("beam_angle", 1), ("beam_brightness", 100)):
+        val = str(ob.get(key, "") or "").strip()
+        if not val:
+            out.append(-1)
+            continue
+        try:
+            f = float(val)
+        except ValueError:
+            print(f"[plugin] !! {ob['static']}: {key.replace('_', ' ')} must be a number, not {val!r}: kept vanilla")
+            out.append(-1)
+            continue
+        out.append(max(1, round(f * scale)))
+    return None if out == [-1, -1, -1] else tuple(out)
+
+
+def set_beam(v, ob, ids, plugin_name):
+    """Point the vehicle's headlight at its own beam, when it has one."""
+    bid = ids.get(("LIGH", ob["static"] + "_Beam"))
+    if bid and v.get("fx"):
+        v["fx"]["headlight"] = f"{plugin_name}|{bid}"
+        print(f"[plugin] {ob['static']}: headlight beam {ob['static']}_Beam")
+
+
 def car_entry(ob, m, plugin_name, ids, skins, pc):
     """a ground vehicle's catalog entry, after Fusion Vehicles' own sedan: its wheels, suspension that
     holds the body where the model shows it, the driver's hands on the steering wheel, headlights,
@@ -311,6 +338,7 @@ def write_boat_catalog(cfg, result_path, out_data, plugin_name):
             v = car_entry(ob, m, plugin_name, ids, skins, pc)
             if v is None:
                 return False
+            set_beam(v, ob, ids, plugin_name)
             vehicles[f"{plugin_name}|{fid}"] = v
             continue
         L_m, B_m = 2 * m["half_length"] / 70, 2 * m["half_beam"] / 70
@@ -369,6 +397,7 @@ def write_boat_catalog(cfg, result_path, out_data, plugin_name):
             v["paints"] = [{"name": ob.get("name", "Default")}] + paints
         else:
             paints = []
+        set_beam(v, ob, ids, plugin_name)
         vehicles[f"{plugin_name}|{fid}"] = v
         print(f"[plugin] boat {ob['static']}: {plugin_name}|{fid}, {L_m:.1f} m x {B_m:.1f} m, {mass:.0f} kg, "
               f"{speed:.0f} km/h, fuel {v.get('fuel_type', 'none')}"
@@ -459,6 +488,10 @@ def generate(cfg, pdir, result_path, ini_dir):
                      f"{2 if kind == 'bed' else 3 if kind in ('boat', 'vehicle') else 1});")
             if kind in ("boat", "vehicle"):
                 L.append(f"    SayID('FURN', {q(ob['static'])});")
+                ba = beam_args(ob)
+                if ba:
+                    L.append(f"    MakeBeam({q(ob['static'] + '_Beam')}, {ba[0]}, {ba[1]}, {ba[2]});")
+                    L.append(f"    SayID('LIGH', {q(ob['static'] + '_Beam')});")
                 for sw in swap_of.values():
                     if sw and f"    SayID('MSWP', {q(sw)});" not in L:
                         L.append(f"    SayID('MSWP', {q(sw)});")

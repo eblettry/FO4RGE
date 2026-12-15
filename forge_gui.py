@@ -307,6 +307,17 @@ SECTIONS = [
                    "deck around the driver, vehicles: one beside the driver; 0 = none. Empties named "
                    "PassengerStand (on the deck) or Passenger (on a cushion) in Blender place them yourself",
               types=["boat", "vehicle"]),
+            F("beam_reach", "Beam reach (m)", width=5,
+              help="how far the headlight reaches, in metres; empty = the vanilla workshop spotlight's, about 15 m. "
+                   "A longer reach also aims the beam further out, flatter. Try 40 to 60 for a boat",
+              types=["boat", "vehicle"]),
+            F("beam_angle", "Beam angle", width=4,
+              help="how wide the headlight's cone is, in degrees; empty = vanilla, 70. Narrower (30 to 40) "
+                   "looks like a searchlight",
+              types=["boat", "vehicle"]),
+            F("beam_brightness", "Beam brightness", width=4,
+              help="how bright the headlight is, times the vanilla beam; empty = 1. Try 1.5 to 3 for a longer reach",
+              types=["boat", "vehicle"]),
             F("hull_top", "Hull top (m)", width=6,
               help="boats: how high above the keel the hull's collision goes, in metres; empty = found by "
                    "itself, at the widest part of the hull (the gunwale or the tubes). Cabins, consoles and "
