@@ -760,6 +760,9 @@ for sh in nif["shapes"]:
 BOAT_PARTS = {}                                 # forge_moving id -> dict(kind, pivot, name)
 _STEER_RE = re.compile(r"(steer|helm|(^|[^a-z])wheel)", re.I)
 _PROP_RE = re.compile(r"(prop|screw)", re.I)
+# a boat's lamp lens (glows while the headlights are on): name the glass, not the housing around it
+_LAMP_RE = re.compile(r"head[ ._-]?(light|lamp)|search[ ._-]?light|spot[ ._-]?light", re.I)
+_NOTLAMP_RE = re.compile(r"housing|body|mount|bracket|frame|case|hood", re.I)
 
 
 def _boat_part(o):
@@ -768,6 +771,9 @@ def _boat_part(o):
         return
     if CAR:
         kind = "steer" if re.search(r"steer|helm", o.name, re.I) else None
+    elif _LAMP_RE.search(o.name) and not _NOTLAMP_RE.search(o.name):
+        o["forge_moving"] = 301                  # into B21Veh_Lens, which Fusion Vehicles lights
+        return
     else:
         kind = "steer" if _STEER_RE.search(o.name) else "prop" if _PROP_RE.search(o.name) else None
     if not kind:
@@ -1588,9 +1594,24 @@ if BOATS and pts:
         push = [round(sum(p["pivot"][i] for p in props) / len(props), 1) for i in range(3)]
     else:
         push = [0.0, round(lo[1] + 5, 1), 5.0]
+    boat_lamps = None
+    if not CAR:                                   # the headlight: from the lamp's lens, else from the bow
+        node, vs = _part_node("B21Veh_Lens", 301, (0.0, 0.0, 0.0))
+        if node is not None and vs:
+            c = [round(sum(v[i] for v in vs) / len(vs), 1) for i in range(3)]
+            c[1] = round(max(v.y for v in vs), 1)        # the front of the glass
+            boat_lamps = [c]
+            log(f"{VK}: headlight: {', '.join(n for n in wanted if objs[n].parent == node)} at "
+                f"{c[0]:.1f}, {c[1]:.1f}, {c[2]:.1f}; it lights up with the headlights (R in Fusion Vehicles)")
+        else:
+            boat_lamps = [[0.0, round(hi[1] - 5, 1), round(hull_top + 10, 1)]]
+            log(f"{VK}: headlight from the bow (no part named Headlight, Searchlight or Spotlight: "
+                "nothing on the model lights up with it)")
     info = dict(half_beam=round(half_beam, 1), half_length=round(half_length, 1), draft=draft,
                 hull_top=round(hull_top, 1), propeller=push,
                 seat=[round(v, 2) for v in seat], height=hi[2] - lo[2])
+    if boat_lamps:
+        info["lamps"] = boat_lamps
     if CAR:
         # each wheel in its node at its hub, named by where it is: WheelFL, WheelFR, WheelRL, WheelRR (more
         # axles: WheelM1L...; twin tyres: WheelRL1, WheelRL2); the front ones steer, the rear ones hold

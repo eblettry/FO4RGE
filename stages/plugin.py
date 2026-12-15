@@ -326,7 +326,9 @@ def write_boat_catalog(cfg, result_path, out_data, plugin_name):
                  "water": {"start_sndr": "B21_Vehicles.esp|000C61", "rtpc": "speed", "pitch": [0.8, 1.2],
                            "throttle_db": [40, -40]},
                  "horn": {"start_sndr": "B21_Vehicles.esp|000836"},
-                 "motor": {"start_sndr": "Fallout4.esm|062BC7", "rtpc": "rpm"}},
+                 "motor": {"start_sndr": "Fallout4.esm|062BC7", "rtpc": "rpm"},
+                 "headlight_on": {"start_sndr": "Fallout4.esm|0481C0"},
+                 "headlight_off": {"start_sndr": "Fallout4.esm|0481C1"}},
              "wheels": [{"node": "BoatWheelFL", "axle": 0, "steers": True},
                         {"node": "BoatWheelFR", "axle": 0, "steers": True},
                         {"node": "BoatWheelRL", "axle": 1}, {"node": "BoatWheelRR", "axle": 1}],
@@ -347,6 +349,8 @@ def write_boat_catalog(cfg, result_path, out_data, plugin_name):
             v["boat"]["propeller_spin"] = spin
         if m.get("steering"):                  # the steering wheel turns, the driver's hands on it
             v["rider"] = {"lean_deg_per_g": 0.0, "steering": m["steering"]}
+        if m.get("lamps"):                     # the headlight (R): the workshop spotlight's beam, as Fusion's cars
+            v["fx"] = {"headlight": "Fallout4.esm|22B18F", "lamps": {"at": m["lamps"]}}
         if m.get("followers"):                 # where followers ride: the driver's place, then theirs
             v["seats"] = [{"offset": [0.0, 0.0, 0.0]}] + m["followers"]
         if fuel == "none":
