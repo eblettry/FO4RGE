@@ -191,16 +191,45 @@ def released_plugin(cfg, pdir):
 def plugin_renamed(cfg, pdir):
     """(last release's plugin, this release's plugin) when they differ, else None: saves remember a
     mod's objects by its plugin's file name, so a renamed plugin breaks saves made with the old one"""
+    rel = os.path.join(cfg["_build"], "release")
     try:
-        with open(os.path.join(cfg["_build"], "release", ".plugin_name"), encoding="utf-8") as f:
+        with open(os.path.join(rel, ".plugin_name"), encoding="utf-8") as f:
             last = f.read().strip()
     except OSError:
-        return None
+        last = last_zip_plugin(rel)
     try:
         now = released_plugin(cfg, pdir)
     except Exception:
         return None
     return (last, now) if last and now and last.lower() != now.lower() else None
+
+
+def last_zip_plugin(rel):
+    """the plugin in the newest release zip (for releases made before FO4RGE recorded the name): the
+    one plugin at the top of the zip (or of its Data folder), else ''"""
+    import glob
+    zips = [z for z in glob.glob(os.path.join(rel, "*.zip")) if os.path.isfile(z)]
+    try:                       # only zips FO4RGE made (forge_releases.txt), not ones put there by hand
+        with open(os.path.join(rel, "forge_releases.txt"), encoding="utf-8") as f:
+            made = {ln.strip().lower() for ln in f if ln.strip()}
+        zips = [z for z in zips if os.path.basename(z).lower() in made]
+    except OSError:
+        pass
+    if not zips:
+        return ""
+    try:
+        with zipfile.ZipFile(max(zips, key=os.path.getmtime)) as z:
+            names = z.namelist()
+    except Exception:
+        return ""
+    plugs = set()
+    for n in names:
+        parts = n.replace("\\", "/").split("/")
+        if parts and parts[0].lower() == "data":
+            parts = parts[1:]
+        if len(parts) == 1 and os.path.splitext(parts[0])[1].lower() in (".esp", ".esl", ".esm"):
+            plugs.add(parts[0])
+    return plugs.pop() if len(plugs) == 1 else ""
 
 
 def release_name(plugin_file, pdir, own=""):
@@ -338,6 +367,11 @@ def run(cfg, pdir, tools):
     version = str(pk.get("version", "")).strip()
     base = f"{name} {version}".strip()
     rel_dir = os.path.join(cfg["_build"], "release")
+    try:                       # the last release's plugin, read before old zips are removed or this one written
+        with open(os.path.join(rel_dir, ".plugin_name"), encoding="utf-8") as f:
+            last_plug = f.read().strip()
+    except OSError:
+        last_plug = last_zip_plugin(rel_dir)
     os.makedirs(rel_dir, exist_ok=True)
     # one release per project: a zip under another name here is an earlier one of this project
     # (before it was added to another plugin, or renamed), so it goes; older versions of this name stay
@@ -405,10 +439,7 @@ def run(cfg, pdir, tools):
     # is a different mod to a save that used the old one
     if plug:
         mark = os.path.join(rel_dir, ".plugin_name")
-        try:
-            last = open(mark, encoding="utf-8").read().strip()
-        except OSError:
-            last = ""
+        last = last_plug
         if last and last.lower() != plug.lower():
             print(f"[package] !! SAVE WARNING: the last release's plugin was {last}, this one is {plug}.")
             print(f"[package] !!   A save made with {last} loses everything from it (placed objects vanish,")
