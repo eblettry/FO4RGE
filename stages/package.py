@@ -371,6 +371,21 @@ def run(cfg, pdir, tools):
             else:
                 z.write(full, arc[k])
     os.replace(tmp, zpath)
+    # saves remember objects by the plugin's file name: a release under another name than the last one
+    # is a different mod to a save that used the old one
+    if plug:
+        mark = os.path.join(rel_dir, ".plugin_name")
+        try:
+            last = open(mark, encoding="utf-8").read().strip()
+        except OSError:
+            last = ""
+        if last and last.lower() != plug.lower():
+            print(f"[package] !! SAVE WARNING: the last release's plugin was {last}, this one is {plug}.")
+            print(f"[package] !!   A save made with {last} loses everything from it (placed objects vanish,")
+            print(f"[package] !!   items disappear) once {plug} replaces it. Keep the old name for an update,")
+            print(f"[package] !!   or tell players to start fresh / scrap the objects before updating.")
+        with open(mark, "w", encoding="utf-8") as f:
+            f.write(plug)
     if os.path.basename(zpath) not in made:
         made.append(os.path.basename(zpath))
     try:

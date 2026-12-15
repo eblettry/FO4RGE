@@ -293,6 +293,8 @@ The Package step writes the zip and `<name> - mod page.txt` (description, plugin
 - **Version** (Mod section) is added to the zip's name.
 - **Requirements** go on the mod page text. Add F4SE and RobCo Patcher when your objects have a tab of their own.
 - **Plugin name in release:** the plugin's name in the zip, e.g. `DoorsMerged`. The menu inis in the zip are changed to match, and the zip is named after it. **Don't rename a plugin by hand**: the menu inis name it, and its tabs disappear.
+
+> **Renaming a plugin breaks saves.** A save remembers every object from a mod by the plugin's file name. If an update ships the plugin under another name (a new Plugin name in release, a new Plugin file, or a rename by hand), the game treats it as a different mod: everything placed from the old one vanishes from the save. Pick the name before the first public release and keep it. FO4RGE warns in the Package step when a release's plugin name differs from the last one.
 - **Remove earlier releases** (on by default): deletes earlier zips this project made under another name, so only the current one is left. Older versions under the same name stay, and zips you put in the folder yourself are never removed.
 
 ### Merged plugins

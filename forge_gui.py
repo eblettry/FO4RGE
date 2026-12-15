@@ -57,7 +57,8 @@ SECTIONS = [
         F("package.plugin_name", "Plugin name in release", width=24,
           help="the plugin's file name in the release zip, e.g. DoorsMerged.esp; empty = as built. The "
                "menu inis in the zip are changed to match (renaming the plugin by hand breaks them: its "
-               "objects' menu tabs don't show)"),
+               "objects' menu tabs don't show). Set it before the first public release and never change it after: "
+               "saves remember objects by the plugin's file name, so a renamed plugin breaks saves made with the old one"),
         F("package.remove_old", "Remove earlier releases", "bool", default=True,
           help="when packaging, delete this project's earlier release zips that have another name (e.g. "
                "from before it was added to another plugin), so only the current one is left. Older "
@@ -168,7 +169,9 @@ SECTIONS = [
         ], new={"suffix": "_new", "own_maps": False}),
     ]),
     ("Plugin", "The .esp: where the objects show up in the workshop and what they cost.", [
-        F("plugin.file", "Plugin file", width=30),
+        F("plugin.file", "Plugin file", width=30,
+          help="the plugin's file name, e.g. MyMod.esp. Keep it once people play with the mod: saves remember "
+               "objects by this name, so renaming it breaks saves made with the old one"),
         F("plugin.merge_into", "Add to existing plugin", "file",
           filetypes=[("Plugin", "*.esp *.esl *.esm")],
           help="optional: put this project's objects into a plugin you already have (one of your mods, "
