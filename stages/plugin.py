@@ -887,6 +887,16 @@ def run(cfg, pdir, tools, script_only=False):
                   "(e.g. projects\\plugins\\" + os.path.basename(_p) + ") and set " + _lbl + " to that copy; "
                   "install what you build through your mod manager")
             return 1
+    # Plugin to update is the project's own copy of its plugin, saved back after each build: one with
+    # another name is another plugin (often the project this one was copied from), which would be overwritten
+    if not target and _sf and os.path.basename(_sf).lower() != pc["file"].lower():
+        _fix = os.path.join(os.path.dirname(pc["start_from"]), pc["file"]).replace("\\", "/")
+        print(f"[plugin] !! Plugin to update is {pc['start_from']}, but this project builds {pc['file']}. "
+              f"FO4RGE saves the plugin it builds back to Plugin to update, so it would overwrite "
+              f"{os.path.basename(_sf)} (likely the plugin of the project this one was copied from). "
+              f"Set Plugin to update to {_fix}; if that file isn't there yet, copy your latest "
+              f"{pc['file']} (e.g. from build\\...\\Data) to it first, so it keeps its FormIDs")
+        return 1
     # a tab picked in another mod (Submenu): that mod becomes a master of this plugin
     _pf = str(effective_place(pc).get("file", "") or "")
     if _pf and _pf.lower() != "fallout4.esm" and not _pf.lower().startswith(("dlc", "cc")) \
