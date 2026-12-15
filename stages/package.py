@@ -173,6 +173,36 @@ def added_projects(cfg, pdir):
     return out
 
 
+def released_plugin(cfg, pdir):
+    """the plugin's file name in this project's release (after Plugin name in release), or None"""
+    pc, pk = cfg.get("plugin") or {}, cfg.get("package") or {}
+    if not pc:
+        return None
+    from stages import plugin as _plugin
+    plug = _plugin.merge_target(cfg, pdir)[0]["file"] if pc.get("merge_into") else pc["file"]
+    new = release_name(plug, pdir, pk.get("plugin_name", ""))
+    if new and new.lower() != plug.lower():
+        if os.path.splitext(new)[1].lower() not in (".esp", ".esl", ".esm"):
+            new += os.path.splitext(plug)[1]
+        return new
+    return plug
+
+
+def plugin_renamed(cfg, pdir):
+    """(last release's plugin, this release's plugin) when they differ, else None: saves remember a
+    mod's objects by its plugin's file name, so a renamed plugin breaks saves made with the old one"""
+    try:
+        with open(os.path.join(cfg["_build"], "release", ".plugin_name"), encoding="utf-8") as f:
+            last = f.read().strip()
+    except OSError:
+        return None
+    try:
+        now = released_plugin(cfg, pdir)
+    except Exception:
+        return None
+    return (last, now) if last and now and last.lower() != now.lower() else None
+
+
 def release_name(plugin_file, pdir, own=""):
     """the plugin's name in releases (Plugin name in release): this project's setting, else the one
     set in any FO4RGE project that builds or adds to plugin_file, so every release of a shared

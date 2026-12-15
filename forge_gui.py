@@ -1881,6 +1881,25 @@ class App(tk.Tk):
                 (_pl.get("place") or {}).get("kind") == "category":
             messagebox.showwarning(APP, submenu_warning(str(_pl["submenu"]).strip(), _pl["place"]), parent=self)
             return
+        if "package" in keys:
+            try:
+                forge0 = lib("forge")
+                sys.path.insert(0, os.path.dirname(os.path.abspath(forge0.__file__)))
+                from stages import package as _pkg
+                importlib.reload(_pkg)
+                ren = _pkg.plugin_renamed(forge0.load(project), os.path.dirname(os.path.abspath(project)))
+            except Exception:
+                ren = None
+            if ren and not messagebox.askyesno(
+                    APP, f"The plugin's name has changed since the last release:\n\n"
+                         f"    last release:  {ren[0]}\n    this release:  {ren[1]}\n\n"
+                         f"Saves remember a mod's objects by its plugin's file name. Anyone who updates "
+                         f"from {ren[0]} to {ren[1]} loses everything from it in their save: placed "
+                         f"objects vanish and items disappear.\n\n"
+                         f"To keep saves working, press No and set Plugin name in release (or Plugin "
+                         f"file) back to {ren[0]}.\n\nRelease under the new name anyway?",
+                    icon="warning", default="no", parent=self):
+                return
         if "plugin" in keys and "plugin" in cfg:
             messagebox.showinfo(APP, "FO4Edit will open during the Plugin stage. In FO4Edit 4.1.5:\n\n"
                                 "1. Module Selection: press OK\n"
