@@ -1,6 +1,6 @@
 # FO4RGE — Fallout 4 Rapid Generation Engine
 
-FO4RGE turns a 3D model into a Fallout 4 object you can build in the workshop or place in the Creation Kit. Give it a `.blend`, `.glb`, `.fbx`, `.obj`, `.dae` or similar model and it makes:
+FO4RGE turns a 3D model into a Fallout 4 object you can build in the workshop or place in the Creation Kit. Give it a `.blend`, `.glb`, `.fbx`, `.obj`, `.dae` or similar model, or a game mesh (`.nif`) you already have, and it makes:
 
 - the **.nif**: scaled, centred, with collision, snap points and animations;
 - the **DDS textures**, found in the model even when they're misnamed, with normal maps converted to the game's format;
@@ -18,11 +18,15 @@ Watch FO4RGE take a model into the game, step by step: **[FO4RGE tutorial on You
 
 Statics, containers, furniture, beds, lights, power switches and doors: swinging, sliding, lifting, sectional garage doors and doors with their own animation, single or double.
 
-Cars and trucks you can drive with [Fusion Vehicles](https://github.com/Bryant-21/b21_vehicles): FO4RGE finds the wheels and puts each in the node that spins and steers it, cuts the collision at the axles, seats the driver behind the steering wheel, and lights the headlamps and tail lamps.
+Cars and trucks you can drive with [Fusion Vehicles](https://github.com/Bryant-21/b21_vehicles): FO4RGE finds the wheels and puts each in the node that spins and steers it, cuts the collision at the axles, seats the driver behind the steering wheel with their feet on the floor, and lights the headlamps and tail lamps. An unnamed steering wheel is found by its shape.
 
 Boats you can drive with [Fusion Vehicles](https://github.com/Bryant-21/b21_vehicles): FO4RGE makes the model, the furniture record and the vehicle's catalog file. It finds the driver's seat, lets the driver reach the wheel, turns the steering wheel as you steer and spins the propellers as you drive. Skins become paint jobs in Fusion Vehicles' Customize menu.
 
 Glowing parts can keep their texture's colours (screens, gauges) and blink (beacons, warning lights). Statics can get a bobbing copy that rocks gently, for boats moored on the water. **Plugin contents** lists everything in a plugin, flags leftovers and duplicates, shows which of your mods depend on it, and deletes records.
+
+Game meshes (`.nif`) keep each shape's own material, decals and logos included; materials that came with the mesh aren't packed into your release.
+
+**Keep your plugin's name.** Saves remember a mod's objects by its plugin's file name, so a renamed plugin breaks saves made with the old one. FO4RGE asks before it releases a plugin under a new name.
 
 ## Getting it
 
