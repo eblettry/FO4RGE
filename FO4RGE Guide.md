@@ -154,7 +154,7 @@ Set **Type** for each row in the Objects section.
 | **light** | a lamp that lights its surroundings | Powered, Mount, Light colour, Range, Brightness |
 | **switch** | a wall power switch | Moving part, Switch angle |
 | **door** | opens and closes | see [section 8](#8-doors) |
-| **boat** | a boat you can drive, with Fusion Vehicles | Front, Top speed, Mass, Fuel, Hull top: see [Boats](#boats) |
+| **boat** | a boat you can drive, with Fusion Vehicles | Front, Top speed, Mass, Fuel, Followers, Hull top: see [Boats](#boats) |
 | **vehicle** | a car or truck you can drive, with Fusion Vehicles | Front, Length, Top speed, Mass, Fuel: see [Vehicles](#vehicles) |
 
 Every object also has a **Name in game**, a **Menu text** (shown when it's selected in the workshop), **Needs perks** (e.g. `LocalLeader01`), **Gives** (e.g. `Defense 2, Water 3`; also Food, Power, Happiness, Beds. A static that gives something is built as a vanilla-style resource object, an activator with the workshop script, because only those count in the settlement) and the plugin's **Recipe cost** (e.g. `c_Steel 10`).
@@ -198,9 +198,12 @@ Settings:
 - **Top speed (km/h):** empty = 50.
 - **Mass (kg):** empty = worked out from the deck's size.
 - **Fuel:** coolant (default), oil, fusion_core, or none.
+- **Followers:** how many followers (companions, Dogmeat) ride along. Empty = up to 4 on a boat, standing on open deck around the driver; one beside the driver in a vehicle. 0 = none.
 - **Hull top (m):** how high the collision goes above the keel. Empty = the top of the hull's widest part (the gunwale, or a RIB's tubes). Consoles, seats and masts above it are left out, as Fusion Vehicles asks.
 
 FO4RGE finds the driver's seat by looking down the middle of the boat, a little behind centre, for a cushion 20 to 60 units (0.3 to 0.85 m) above the deck. The log says what it found. To choose yourself, put an empty named **Seat** (or Helm) on the cushion in your blend. Your own collision object works too: FO4RGE turns it into one convex hull.
+
+Followers ride standing on the deck. FO4RGE looks for open floor at the driver's deck height, inside the hull, with nothing overhead and room to stand, and picks the spots nearest the driver, in pairs, one each side. Dogmeat sits on the deck. To place them yourself, add empties named **PassengerStand** (on the deck, where they stand) or **Passenger** (on a cushion, where they sit); they work for vehicles too.
 
 **Steering wheel and propellers that move:** give the steering wheel's mesh a name with *Wheel*, *Steering* or *Helm* in it, and each propeller's a name with *Prop* or *Screw* in it, and list them in the Meshes table. FO4RGE puts each one in its own node (`SteeringWheel`, `B21Veh_Propeller`, or `B21Veh_PropellerL` and `B21Veh_PropellerR` for twin outboards) and adds them to the catalog. Fusion Vehicles then turns the wheel as you steer, with the driver's hands on the rim, and spins the propellers as you drive. Each part turns about its origin, so in Blender set the origin at the wheel's hub and at each propeller's hub (Object > Set Origin > Origin to 3D Cursor). Without one, FO4RGE uses the middle of the part.
 

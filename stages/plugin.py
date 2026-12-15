@@ -240,7 +240,9 @@ def car_entry(ob, m, plugin_name, ids, skins, pc):
     if m.get("feet"):
         rider["feet"] = {"left": m["feet"][0], "right": m["feet"][1]}
     v["rider"] = rider
-    if m.get("passenger"):
+    if m.get("followers"):                     # your Passenger empties
+        v["seats"] = [{"offset": [0.0, 0.0, 0.0]}] + m["followers"]
+    elif m.get("passenger"):
         v["seats"] = [{"offset": [0.0, 0.0, 0.0]}, {"offset": m["passenger"]}]
     if fuel == "none":
         v["fuel"] = False
@@ -345,6 +347,8 @@ def write_boat_catalog(cfg, result_path, out_data, plugin_name):
             v["boat"]["propeller_spin"] = spin
         if m.get("steering"):                  # the steering wheel turns, the driver's hands on it
             v["rider"] = {"lean_deg_per_g": 0.0, "steering": m["steering"]}
+        if m.get("followers"):                 # where followers ride: the driver's place, then theirs
+            v["seats"] = [{"offset": [0.0, 0.0, 0.0]}] + m["followers"]
         if fuel == "none":
             v["fuel"] = False
         else:

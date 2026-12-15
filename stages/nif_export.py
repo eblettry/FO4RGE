@@ -1326,6 +1326,85 @@ def _find_boat_seat(half_length, hull_top):
     return seat
 
 
+def _deck_spots(tree, seat, half_beam, half_length, lo, hi, most):
+    """where followers stand on a boat's deck: open floor at the driver's deck height, inside the hull, with
+    headroom and elbow room, nearest the driver first, at least 45 units apart (a person's room)"""
+    from mathutils import Vector
+    cush = seat[2] + SIT_DROP
+    top = hi[2] + 10
+
+    def floor_at(x, y, z0):
+        z = z0
+        for _ in range(30):                          # the first surface facing up (not a tube's underside)
+            hit = tree.ray_cast(Vector((x, y, z)), Vector((0, 0, -1)))
+            if hit[0] is None:
+                return None
+            if hit[1].z > 0.7:
+                return hit[0].z
+            z = hit[0].z - 0.05
+        return None
+
+    deck = None                                      # the driver's deck: the floor just ahead of the seat
+    for dy in (25, 35, 15, 45):
+        deck = floor_at(seat[0], seat[1] + dy, cush - 8)
+        if deck is not None and cush - deck < 80:
+            break
+        deck = None
+    if deck is None:
+        return [], None
+    spots = []
+    step = 6.0
+    ny, nx = int(half_length / step), int(half_beam / step)
+    for iy in range(-ny, ny + 1):
+        for ix in range(-nx, nx + 1):
+            x, y = ix * step, iy * step
+            if abs(x) > 0.85 * half_beam or abs(y) > 0.9 * half_length:
+                continue
+            f = floor_at(x, y, top)
+            if f is None or not (deck - 12 <= f <= deck + 15):
+                continue                             # under a console or seat, on the tubes, or no floor
+            up = tree.ray_cast(Vector((x, y, f + 2)), Vector((0, 0, 1)), 110)
+            if up[0] is not None:
+                continue                             # a canopy, a seat or a console over it
+            mid = Vector((x, y, f + 40))
+            if any(tree.ray_cast(mid, Vector(d), 16)[0] is not None
+                   for d in ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0))):
+                continue                             # no room to stand: a wall, the console, the tubes
+            spots.append((x, y, f))
+    if os.environ.get("FORGE_DECKMAP"):
+        ok = {(round(p[0]), round(p[1])) for p in spots}
+        for iy in range(ny, -ny - 1, -2):
+            print("DECK %5d " % (iy * step) + "".join("#" if (round(ix * step), round(iy * step)) in ok else
+                  ("D" if abs(ix * step - seat[0]) < 4 and abs(iy * step - seat[1]) < 4 else ".")
+                  for ix in range(-nx, nx + 1)))
+    driver = Vector((seat[0], seat[1], 0))
+    spots.sort(key=lambda p: (Vector((p[0], p[1], 0)) - driver).length)
+    at = {(round(p[0], 1), round(p[1], 1)): p for p in spots}
+    out = []
+
+    def fits(p):
+        v = Vector((p[0], p[1], 0))
+        return (v - driver).length >= 40 and all((v - Vector((q[0], q[1], 0))).length >= 45 for q in out)
+
+    for p in spots:                                  # mirrored pairs first, one each side of the boat
+        if len(out) + 2 > most:
+            break
+        m = at.get((round(-p[0], 1), round(p[1], 1)))
+        if m is None or abs(p[0]) < 20 or not fits(p):
+            continue
+        out.append(p)
+        if fits(m):
+            out.append(m)
+        else:
+            out.pop()
+    for p in spots:                                  # then single spots, if places are left
+        if len(out) >= most:
+            break
+        if fits(p):
+            out.append(p)
+    return out, deck
+
+
 def _find_car_seat(half_beam, half_length):
     """the driver's marker in a vehicle: behind the steering wheel, on the cushion (the highest upward
     surface 12 to 60 units under the wheel's centre); with no steering wheel, the front left seat"""
@@ -1605,6 +1684,40 @@ if BOATS and pts:
             log(f"{VK}: no floor found ahead of the seat: the driver's feet stay where the sitting animation puts them")
         if abs(seat[0]) > 8:
             info["passenger"] = [round(-2 * seat[0] * 0.0142875, 3), 0.0, 0.0]
+    # followers' places: your Passenger / PassengerStand empties, else (boats) open deck around the driver
+    fol_e = sorted((o for o in objs if o.type == "EMPTY"
+                    and re.match(r"^passenger(stand)?([ ._-]?\d+)?$", o.name, re.I)), key=lambda o: o.name)
+    try:
+        fol_n = int(str(bob.get("followers", "") or "").strip()) if str(bob.get("followers", "") or "").strip() else None
+    except ValueError:
+        fail(f"{VK}: Followers '{bob.get('followers')}' isn't a whole number")
+        fol_n = None
+    k_ = 0.0142875
+    if fol_n == 0:
+        info.pop("passenger", None)
+        log(f"{VK}: Followers 0: no followers ride along")
+    elif fol_e:
+        places = []
+        for o in fol_e:
+            pp = (shift @ o.matrix_world).translation
+            stand = "stand" in o.name.lower()
+            z = pp.z if stand else pp.z - SIT_DROP          # a sitter's origin goes under the cushion, as the driver's
+            places.append({"offset": [round((pp.x - seat[0]) * k_, 3), round((pp.y - seat[1]) * k_, 3),
+                                      round((z - seat[2]) * k_, 3)], **({"stand": True} if stand else {})})
+        info.pop("passenger", None)
+        info["followers"] = places[:fol_n] if fol_n else places
+        log(f"{VK}: followers ride at your {len(info['followers'])} Passenger empt{'y' if len(info['followers']) == 1 else 'ies'}")
+    elif not CAR:
+        spots, deck = _deck_spots(_boat_tree(), seat, half_beam, half_length, lo, hi, fol_n or 4)
+        if spots:
+            info["followers"] = [{"offset": [round((x - seat[0]) * k_, 3), round((y - seat[1]) * k_, 3),
+                                             round((z - seat[2]) * k_, 3)], "stand": True} for x, y, z in spots]
+            log(f"{VK}: {len(spots)} follower{'s' if len(spots) > 1 else ''} stand on the deck (at {deck:.1f}): "
+                + "; ".join(f"{x:.0f}, {y:.0f}" for x, y, z in spots)
+                + ". Add empties named PassengerStand (on the deck) or Passenger (on a cushion) to place them yourself")
+        else:
+            log(f"{VK}: no open deck found for followers; add empties named PassengerStand (on the deck) or "
+                "Passenger (on a cushion) to give them places")
     if steering:
         info["steering"] = steering
     if props:

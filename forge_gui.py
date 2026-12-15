@@ -302,6 +302,11 @@ SECTIONS = [
             F("fuel", "Fuel", "choice", choices=["", "none", "coolant", "oil", "fusion_core"], width=9,
               help="what its engine burns (the player carries it); empty = coolant for a boat, fusion "
                    "cores for a vehicle, as Fusion Vehicles' own; none = runs on nothing", types=["boat", "vehicle"]),
+            F("followers", "Followers", width=4,
+              help="how many followers (companions, Dogmeat) ride along; empty = boats: up to 4 standing on open "
+                   "deck around the driver, vehicles: one beside the driver; 0 = none. Empties named "
+                   "PassengerStand (on the deck) or Passenger (on a cushion) in Blender place them yourself",
+              types=["boat", "vehicle"]),
             F("hull_top", "Hull top (m)", width=6,
               help="boats: how high above the keel the hull's collision goes, in metres; empty = found by "
                    "itself, at the widest part of the hull (the gunwale or the tubes). Cabins, consoles and "
