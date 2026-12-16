@@ -691,11 +691,21 @@ def generate(cfg, pdir, result_path, ini_dir):
                  f"{q(tab.get('icon_mesh', pc['objects'][0]['model']) if tab.get('icon') else '')});")
     for k, v in pc.get("components", {}).items():
         L.append(f"    CompAdd({q(k)}, {int(v)});")
+    used_recipes = set()
     for ob in pc["objects"]:
         swap = swap_of.get(ob.get("skin", ""), "") if ob.get("skin") else ""
         for pk in split_list(ob.get("perks", "")):
             L.append(f"    PerkAdd({q(pk)});")
-        L.append(f"    MakeRecipe({q(ob['recipe'])}, {q(sig_of(ob))}, {q(ob['static'])}, "
+        rec = ob["recipe"]
+        if rec.lower() in used_recipes:
+            # a copied row keeps the recipe's name: one recipe would replace the other, and only
+            # one object would show in the workshop
+            new = "workshop_co_" + ob["static"]
+            print(f"[plugin] note: {ob['static']}'s Recipe is {rec}, as another object's (a copied row?): "
+                  f"it gets {new}, so both show in the workshop", flush=True)
+            rec = new
+        used_recipes.add(rec.lower())
+        L.append(f"    MakeRecipe({q(rec)}, {q(sig_of(ob))}, {q(ob['static'])}, "
                  f"{q(ob.get('icon', ''))}, "
                  f"{q(ob['model'])}, {q(swap)}, {q(' '.join(str(ob.get('description', '')).split()))});")
     L.append(f"    WriteIni({q(ini_dir + os.sep)}, {q(ini_name(cfg))});")
