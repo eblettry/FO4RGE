@@ -897,6 +897,18 @@ def run(cfg, pdir, tools, script_only=False):
               f"Set Plugin to update to {_fix}; if that file isn't there yet, copy your latest "
               f"{pc['file']} (e.g. from build\\...\\Data) to it first, so it keeps its FormIDs")
         return 1
+    # each object's Skin suffix must be one of the Skins; a skin nobody wears is likely a typo in a row
+    _sufs = {sk.get("suffix", "") for sk in cfg.get("materials", {}).get("skins", [])}
+    _bad = [(o_.get("static", "?"), o_["skin"]) for o_ in pc.get("objects", []) if o_.get("skin") and o_["skin"] not in _sufs]
+    for _st, _sk in _bad:
+        print(f"[plugin] !! {_st}: Skin suffix {_sk!r} isn't in the Skins table "
+              f"({', '.join(repr(x) for x in sorted(_sufs) if x)}): it would show the default look", flush=True)
+    if _bad:
+        return 1
+    _worn = {o_.get("skin", "") for o_ in pc.get("objects", [])}
+    for _sk in sorted(x for x in _sufs if x and x not in _worn):
+        print(f"[plugin] note: no object wears the skin {_sk!r} (check the Skin suffix of your rows); "
+              "it's still a paint job for drivable ones", flush=True)
     # a tab picked in another mod (Submenu): that mod becomes a master of this plugin
     _pf = str(effective_place(pc).get("file", "") or "")
     if _pf and _pf.lower() != "fallout4.esm" and not _pf.lower().startswith(("dlc", "cc")) \
