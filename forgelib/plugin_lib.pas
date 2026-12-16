@@ -413,6 +413,79 @@ begin
       + GetElementEditValues(rec, 'DATA\FOV') + ' deg, brightness ' + GetElementEditValues(rec, 'FNAM'));
 end;
 
+// An explosive round for a vehicle gun: a copy of the 5mm round (the vertibird minigun's) that bursts
+// on impact, with its own copy of a small vanilla explosion: the Explosive legendary's when the game
+// has one by that name, else the frag grenade's. damage is the burst's, radius in game units.
+function RoundExplosionTemplate: IInterface;
+var
+  g, r: IInterface;
+  j, sc, bestSc: integer;
+  low: string;
+begin
+  Result := nil; bestSc := 0;
+  g := GroupBySignature(GameMaster, 'EXPL');
+  for j := 0 to ElementCount(g) - 1 do begin
+    r := ElementByIndex(g, j);
+    low := LowerCase(EditorID(r));
+    sc := 0;
+    if (Pos('legendary', low) > 0) and (Pos('explosive', low) > 0) then sc := 30
+    else if (Pos('explosivebullet', low) > 0) or (Pos('explosiveround', low) > 0) then sc := 25
+    else if (Pos('fraggrenade', low) > 0) and (Pos('mine', low) = 0) then sc := 10
+    else if Pos('grenade', low) > 0 then sc := 2;
+    if sc = 0 then Continue;
+    if Pos('mirv', low) > 0 then sc := sc - 5;
+    if Length(low) < 40 then sc := sc + 1;          // the plain one, not a variant
+    if sc > bestSc then begin
+      Result := r; bestSc := sc;
+    end;
+  end;
+end;
+
+procedure MakeRound(edid: string; damage, radius: integer);
+var
+  proj, expl, t, ammo: IInterface;
+begin
+  expl := Own('EXPL', edid + 'Explosion');
+  if not Assigned(expl) then begin
+    t := RoundExplosionTemplate;
+    if not Assigned(t) then begin
+      Problem(edid + ': no small explosion to copy in Fallout4.esm');
+      Exit;
+    end;
+    expl := wbCopyElementToFile(t, plugin, True, True);
+    if not Assigned(expl) then begin
+      Problem(edid + ': could not copy ' + EditorID(t));
+      Exit;
+    end;
+    SetElementEditValues(expl, 'EDID', edid + 'Explosion');
+    Say('round ' + edid + ': its burst is a copy of ' + EditorID(t));
+  end;
+  SetElementNativeValues(expl, 'DATA\Damage', damage);
+  SetElementNativeValues(expl, 'DATA\Outer Radius', radius);
+  if Assigned(ElementByPath(expl, 'DATA\Inner Radius')) then
+    SetElementNativeValues(expl, 'DATA\Inner Radius', radius div 3);
+  proj := Own('PROJ', edid);
+  if not Assigned(proj) then begin
+    t := nil;
+    ammo := RecordByFormID(GameMaster, $0001F66C, True);
+    if Assigned(ammo) then t := LinksTo(ElementByPath(ammo, 'DNAM\Projectile'));
+    if not Assigned(t) then begin
+      Problem(edid + ': the 5mm round (Fallout4.esm 01F66C) or its projectile was not found');
+      Exit;
+    end;
+    proj := wbCopyElementToFile(t, plugin, True, True);
+    if not Assigned(proj) then begin
+      Problem(edid + ': could not copy ' + EditorID(t));
+      Exit;
+    end;
+    SetElementEditValues(proj, 'EDID', edid);
+  end;
+  SetElementNativeValues(proj, 'DNAM\Flags', GetElementNativeValues(proj, 'DNAM\Flags') or 2);   // Explosion
+  SetElementEditValues(proj, 'DNAM\Explosion', RefHex(expl));
+  Say('round ' + edid + ': explodes on impact, ' + GetElementEditValues(expl, 'DATA\Damage') + ' damage, '
+      + GetElementEditValues(expl, 'DATA\Outer Radius') + ' units round');
+end;
+
 procedure MakeLight(edid, nm, model, swap, templ, hint: string; powered, useBounds: boolean;
                     x1, y1, z1, x2, y2, z2, cr, cg, cb, radius, fade: integer);
 var

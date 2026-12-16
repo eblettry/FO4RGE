@@ -332,6 +332,11 @@ SECTIONS = [
               help="helicopters: the gun on the model (parts named Gun, Cannon or Turret; Barrel parts spin while it "
                    "fires) fires the vertibird's minigun where you aim, with 5mm rounds from your inventory. "
                    "unlimited = no ammo needed; none = no gun", types=["helicopter"]),
+            F("rounds", "Rounds", "choice", choices=["", "explosive", "bullets"], width=9,
+              help="helicopters: what the gun fires. explosive (empty = this) = cannon rounds that burst where they "
+                   "hit, a few metres round; bullets = the vertibird minigun's plain 5mm", types=["helicopter"]),
+            F("round_damage", "Round damage", width=4,
+              help="helicopters with explosive rounds: each burst's damage (empty = 30)", types=["helicopter"]),
             F("beam_reach", "Beam reach (m)", width=5,
               help="how far the headlight reaches, in metres; empty = the vanilla workshop spotlight's, about 15 m. "
                    "A longer reach also aims the beam further out, flatter. Try 40 to 60 for a boat",

@@ -284,6 +284,11 @@ def heli_entry(ob, m, plugin_name, ids, skins, pc):
                          "shots_per_charge": 120, "recharge_seconds": 8.0}]
         if wpn != "unlimited":
             v["weapons"][0]["ammo"] = "Fallout4.esm|01F66C"
+        rid = ids.get(("PROJ", ob["static"] + "_Round"))
+        if rid:
+            # explosive rounds (Rounds): a 20 mm cannon's pace, each round bursting where it hits
+            v["weapons"][0].update({"name": "Nose cannon", "projectile": f"{plugin_name}|{rid}",
+                                    "shot_seconds": 0.15, "shots_per_charge": 60})
     elif wpn not in ("", "none"):
         print(f"[plugin] !! helicopter {ob['static']}: Weapon is {wpn}, but the model has no gun (name its parts Gun, "
               "Cannon or Turret, the barrels Barrel, and build the Model step again)")
@@ -300,7 +305,8 @@ def heli_entry(ob, m, plugin_name, ids, skins, pc):
         v["paints"] = paints
     print(f"[plugin] helicopter {ob['static']}: {L_m:.1f} m long, {mass:.0f} kg, cruise {0.65 * speed:.0f} / "
           f"boost {speed:.0f} km/h, {len(m['rotors'])} rotor(s) at {rpm} rpm, {len(v['seats']) - 1} follower seat(s), "
-          + ("a nose gun" + (" with spinning barrels" if m["gun"].get("spins") else "") + ", " if v.get("weapons") else "")
+          + ("a nose gun" + (" with spinning barrels" if m["gun"].get("spins") else "")
+             + (" firing explosive rounds" if v["weapons"][0].get("projectile") else "") + ", " if v.get("weapons") else "")
           + f"fuel {v.get('fuel_type', 'none')}" + (f", {len(paints) - 1} paint job(s) from your skins" if paints else ""))
     return v
 
@@ -594,6 +600,14 @@ def generate(cfg, pdir, result_path, ini_dir):
                      f"{2 if kind == 'bed' else 3 if kind in ('boat', 'vehicle', 'helicopter') else 1});")
             if kind in ("boat", "vehicle", "helicopter"):
                 L.append(f"    SayID('FURN', {q(ob['static'])});")
+                if kind == "helicopter" and str(ob.get("weapon", "") or "").strip().lower() != "none" \
+                        and str(ob.get("rounds", "") or "").strip().lower() != "bullets":
+                    try:
+                        dmg = int(float(ob.get("round_damage") or 30))
+                    except ValueError:
+                        dmg = 30
+                    L.append(f"    MakeRound({q(ob['static'] + '_Round')}, {dmg}, 120);")
+                    L.append(f"    SayID('PROJ', {q(ob['static'] + '_Round')});")
                 ba = beam_args(ob)
                 if ba:
                     L.append(f"    MakeBeam({q(ob['static'] + '_Beam')}, {ba[0]}, {ba[1]}, {ba[2]});")
