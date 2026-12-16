@@ -1411,6 +1411,22 @@ if COL_NAME:
             if len(cos) > 40000:                  # the hull of a fair sample is the same shape, much sooner
                 cos = cos[::len(cos) // 40000 + 1] + [max(cos, key=lambda c: c[i] * sg) for i in range(3)
                                                        for sg in (1, -1)]
+            if HELI and HELI_GUN_SIDE:
+                # twin side guns: the body's hull stops inboard of them, so their rounds don't start inside it
+                # and hit the helicopter (the pods, plank ends and anything else out there are left out of it)
+                _in = {}
+                for gn, sd in HELI_GUN_SIDE.items():
+                    if objs.get(gn) is None:
+                        continue
+                    for v in objs[gn].data.vertices:            # the shapes are in the nif's frame by now
+                        x_ = (objs[gn].matrix_world @ v.co).x
+                        _in[sd] = min(_in.get(sd, 1e9), x_) if sd == "R" else max(_in.get(sd, -1e9), x_)
+                if "R" in _in and "L" in _in:
+                    n0 = len(cos)
+                    m_ = 0.05 * (_in["R"] - _in["L"])
+                    cos = [c for c in cos if _in["L"] + m_ < (shift @ c).x < _in["R"] - m_] or cos
+                    log(f"helicopter: collision stops inboard of the side guns ({n0 - len(cos)} of {n0} points left out), "
+                        "so their rounds start outside it")
             if BOAT_ZCUT is not None:
                 cos = [c for c in cos if c.z <= BOAT_ZCUT + 1e-6] or cos
             if CAR_ZCUT is not None:      # the body above the axles: the tyres carry it, nothing low scrapes
