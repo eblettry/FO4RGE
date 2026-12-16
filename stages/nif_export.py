@@ -1114,7 +1114,9 @@ for sh in SHAPES:
     if have_pyn:
         m.pyn_shader.Shader_Flags_1 = FLAGS1 if sh.get("cast_shadows", True) else \
             FLAGS1.replace("CAST_SHADOWS | ", "")
-        m.pyn_shader.Shader_Flags_2 = FLAGS2
+        # glass: both sides drawn (a canopy's faces often point inward: one-sided, it vanishes from
+        # outside) and no depth write, as the material file says
+        m.pyn_shader.Shader_Flags_2 = "DOUBLE_SIDED" if glass else FLAGS2
     if sh.get("glow"):
         # the glow has to be in the nif as well: glow map flag + texture, emissive colour/strength
         rgb, mult = _glow_settings()

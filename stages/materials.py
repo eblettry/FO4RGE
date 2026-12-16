@@ -263,6 +263,11 @@ def run(cfg, pdir, tools):
                 if "cast_shadows" not in st:               # glass lets the light through: no shadow under it
                     m["CastShadows"] = False
                 origin = (origin + ", glass").strip(", ")
+            if str(m.get("AlphaBlendMode", "none")).lower() not in ("none", "unknown") \
+                    and "two_sided" not in sb and "TwoSided" not in sb:
+                # blended (glass): both sides drawn. It's seen from outside and from the cockpit,
+                # and a model's glass faces often point inward: one-sided, it vanishes from outside
+                m["TwoSided"] = True
             out = os.path.join(out_root, folder, fname)
             os.makedirs(os.path.dirname(out), exist_ok=True)
             bgsm.save(out, m)
