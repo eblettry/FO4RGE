@@ -417,6 +417,14 @@ def alpha_kinds():
         return {}
 
 
+def glass_done(base):
+    """glass made at this FO4RGE's opacity (older glass is made again)"""
+    kinds = alpha_kinds()
+    kinds["_glass_v2"] = sorted(set(kinds.get("_glass_v2", [])) | {base})
+    with open(ALPHA_KINDS, "w") as f:
+        json.dump(kinds, f, indent=1)
+
+
 def record_alpha(base, a):
     """partly see-through (glass: 'soft') or cut out (leaves, fences: 'cutout')? Saved for the
     materials stage, which blends the first and cuts the second (a cut-out deletes glass)"""
@@ -471,7 +479,7 @@ for part in job["parts"]:
     paths = {k: os.path.join(OUT, f"{base}_{k}.png") for k in "dns"}
     _bb = principled(mat)
     _glass = _bb is not None and _bb.inputs.get("Alpha") is not None and not _bb.inputs["Alpha"].is_linked \
-        and _bb.inputs["Alpha"].default_value < 0.95 and base not in alpha_kinds()
+        and _bb.inputs["Alpha"].default_value < 0.95 and (base not in alpha_kinds() or base not in alpha_kinds().get("_glass_v2", []))
     if all(fresh(p) for p in paths.values()) and not _glass:     # (glass an older FO4RGE made solid: redone)
         kept += 3
         bb = principled(mat)
@@ -531,9 +539,11 @@ for part in job["parts"]:
                     src += f", {'partly see-through: blended' if kind == 'soft' else 'cut out'}"
         elif a_in is not None and a_in.default_value < 0.95:
             # see-through all over by the material's Alpha, no image (glass, a canopy): blended
-            av = max(0.12, float(a_in.default_value))
+            # (at least 27% opaque: fainter glass reads as no glass at all in the game's light)
+            av = max(0.27, float(a_in.default_value))
             d[..., 3] = av
             kind = record_alpha(base, d[..., 3])
+            glass_done(base)
             src = (src or "") + f"; see-through all over ({av:.0%} opaque, the material's Alpha): glass, blended"
         if a_in is not None and a_in.is_linked:
             warn_hidden(o, slot, base, d[..., 3])

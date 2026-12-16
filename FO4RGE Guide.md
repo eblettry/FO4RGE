@@ -241,7 +241,7 @@ Helicopters you fly with Fusion Vehicles' rotor flight, as its Ka-26 and vertibi
 - **The body:** the origin on the ground under the middle of the body. The collision is one convex hull of the body, without the rotors.
 - **Where it stands:** four empty wheel nodes at the corners of its lowest parts (the skids or the wheels), for landing.
 - **The seats:** found from the parts named *Seat* and the cockpit's width.
-  - Narrow cockpit (seats one behind the other, as attack helicopters): you fly from the back and a follower takes the front gunner's seat. If the model has no rear seat, it's placed 1.2 m behind the front one and 0.3 m higher.
+  - Narrow cockpit (seats one behind the other, as attack helicopters): you fly from the back and a follower takes the front gunner's seat. The canopy tells which seat the model has: the other one is where more of the glass is. A seat the model doesn't have is placed 1.2 m away, the back one 0.3 m higher.
   - Wide cockpit: a follower sits on your right.
   - Put empties named **Seat** (you) and **Passenger** (a follower) on the cushions to choose yourself.
 - **The stick:** a part named *Stick* or *Cyclic* at your seat goes in a node that tilts as you fly, with your hands on it.
@@ -250,7 +250,7 @@ Helicopters you fly with Fusion Vehicles' rotor flight, as its Ka-26 and vertibi
 
 Settings: **Front** (empty = away from the tail: parts named *Tail*, or the tail rotor), **Top speed** (its boost; empty = 100 km/h; it cruises at two thirds of it; faster makes the game stutter as it streams the world in), **Mass** (empty = about 400 kg per metre of length), **Fuel** (coolant by default), **Followers** and the beam settings, as for boats.
 
-Glass: a material whose Alpha is turned down in Blender (no image) comes out as see-through glass that casts no shadow, so a canopy can be flown through in first person. Keep **Split meshes by material** ticked when you make the project, so the glass is its own part.
+Glass: a material whose Alpha is turned down in Blender (no image) comes out as see-through glass (at least 27% opaque) that casts no shadow, so a canopy can be flown through in first person. Keep **Split meshes by material** ticked when you make the project, so the glass is its own part.
 
 Models made for renders or other games often have hundreds of thousands of faces. **Face budget** (Model section) thins the big parts until the whole model fits, and keeps the small ones whole. Left empty, a model over 300,000 triangles is thinned to 200,000. Set 0 to keep every face.
 

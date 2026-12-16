@@ -405,6 +405,7 @@ HELI_ROTORS = {}                              # object name -> "main" or "tail"
 HELI_GROUPS = {}                              # "main"/"tail" -> world-space centre of its parts
 HELI_SEATS = []                               # [verts (nif space), faces' (centre, normal)] per part named Seat
 HELI_GUN = set()                              # the gun's parts (object names)
+HELI_GLASS = []                               # the canopy's glass vertices (nif space)
 _ROTOR_RE = re.compile(r"rotor|prop|blade", re.I)
 _GUN_RE = re.compile(r"(^|[^a-z])(gun|cannon|turret|barrel|minigun|gatling)", re.I)
 _NOTGUN_RE = re.compile(r"optic|sight|gunner|seat|sensor|camera", re.I)
@@ -1003,6 +1004,11 @@ for sh in SHAPES:
     _decimate(o)
     _boat_part(o, sh["object"])
     bake_transform(o)
+    if HELI and sh["object"] not in HELI_ROTORS and src_mat is not None:
+        # a canopy's glass (a see-through material, no image): tells where the cockpit's seats are
+        _pb = next((nd for nd in (src_mat.node_tree.nodes if src_mat.node_tree else []) if nd.type == "BSDF_PRINCIPLED"), None)
+        if _pb is not None and not _pb.inputs["Alpha"].is_linked and _pb.inputs["Alpha"].default_value < 0.95:
+            HELI_GLASS += [tuple(v.co) for v in o.data.vertices]
     fix_uvs(o, src_mat)
     # Triangulate here, the way Blender's viewport does: PyNifly's own triangulation gets faces
     # with many corners (n-gons, common in CAD/spline models) wrong, and they come out as spiky fans.
@@ -1704,13 +1710,28 @@ if BOATS and pts:
             pil = (-abs(f0[0]), f0[1], f0[2], f0[3])
             fol = (abs(f0[0]), f0[1], f0[2], f0[3] + " (mirrored)")
             how = "side by side: you on the left, a follower on your right"
-        elif cockpit_half < 70:                       # narrow: a second seat behind, found by looking down
+        elif cockpit_half < 70:                       # narrow: the other seat is in front or behind
+            # which way: the canopy covers both seats, so the other one is where more of it is (none: behind)
+            _gl = [g_ for g_ in HELI_GLASS if f0[2] < g_[2] < f0[2] + 90 and abs(g_[1] - f0[1]) < 300 and abs(g_[0] - f0[0]) < 2 * cockpit_half]
+            if _gl:
+                ahead = max(g_[1] for g_ in _gl) - f0[1]
+                aft = f0[1] - min(g_[1] for g_ in _gl)
+                sgn = 1 if ahead > aft else -1
+                why = (f"the canopy reaches {ahead / 70:.1f} m ahead of {f0[3]} and {aft / 70:.1f} m behind it")
+            else:
+                sgn, why = -1, "no glass found over the cockpit"
+            # the other seat is under the canopy, its cushion clear of the canopy's end
+            y_in = (min(g_[1] for g_ in _gl) + 25, max(g_[1] for g_ in _gl) - 50) if _gl else (f0[1] - 130, f0[1] + 130)
             tree = _boat_tree()
             run, found = [], None
-            for k in range(12, 36):
-                y = f0[1] - 5 * k
+            for k in range(12, 36):                   # look down for a cushion level with this one
+                y = f0[1] + sgn * 5 * k
+                if not y_in[0] <= y <= y_in[1]:
+                    if len(run) >= 4:
+                        found = run
+                    break
                 hit = tree.ray_cast(Vector((f0[0], y, f0[2] + 70)), Vector((0, 0, -1)))
-                ok_ = hit[0] is not None and hit[1].z > 0.7 and f0[2] - 10 <= hit[0].z <= f0[2] + 45
+                ok_ = hit[0] is not None and hit[1].z > 0.7 and f0[2] - 45 <= hit[0].z <= f0[2] + 45
                 if ok_ and (not run or abs(hit[0].z - run[-1][1]) < 6):
                     run.append((y, hit[0].z))
                 else:
@@ -1719,15 +1740,17 @@ if BOATS and pts:
                         break
                     run = [(y, hit[0].z)] if ok_ else []
             found = found or (run if len(run) >= 4 else None)
+            where = "in front" if sgn > 0 else "behind"
             if found:
-                pil = (f0[0], round(sum(r_[0] for r_ in found) / len(found), 1), round(max(r_[1] for r_ in found), 1), "the seat behind")
-            else:
-                pil = (f0[0], round(f0[1] - 85, 1), round(f0[2] + 20, 1),
-                       "behind, estimated (the model has no seat there: 1.2 m behind the front one and 0.3 m higher, "
-                       "as attack helicopters' pilots sit)")
-            fol = f0
-            how = (f"one behind the other (the cockpit is {2 * cockpit_half / 70:.2f} m wide): you fly from the back, "
-                   "a follower in the front (gunner's) seat")
+                other = (f0[0], round(sum(r_[0] for r_ in found) / len(found), 1), round(max(r_[1] for r_ in found), 1),
+                         f"the seat {where}")
+            else:                                     # 1.2 m apart, the back seat 0.3 m higher, as attack helicopters
+                other = (f0[0], round(f0[1] + sgn * 85, 1), round(f0[2] - sgn * 20, 1),
+                         f"{where}, estimated (no seat modelled there: 1.2 m {where} and {0.3:.1f} m "
+                         f"{'lower' if sgn > 0 else 'higher'})")
+            pil, fol = (f0, other) if sgn > 0 else (other, f0)
+            how = (f"one behind the other (the cockpit is {2 * cockpit_half / 70:.2f} m wide; {why}): you fly from "
+                   "the back, a follower in the front (gunner's) seat")
         else:                                         # one seat in the middle of a wide cabin
             pil = f0
             fol = (round(f0[0] + 45, 1), f0[1], f0[2], "beside you")
