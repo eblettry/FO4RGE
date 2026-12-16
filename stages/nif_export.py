@@ -405,6 +405,7 @@ HELI_ROTORS = {}                              # object name -> "main" or "tail"
 HELI_GROUPS = {}                              # "main"/"tail" -> world-space centre of its parts
 HELI_SEATS = []                               # [verts (nif space), faces' (centre, normal)] per part named Seat
 HELI_GUN = set()                              # the gun's parts (object names)
+HELI_MISSILE_PODS = {}                        # missile pods / rocket pods: part name -> its vertices, in the blend
 HELI_GUN_SIDE = {}                            # twin fixed guns (pods on either side): part name -> "R" or "L"
 def _glass_why(sh, bgsm, tex, src_mat):
     """why this shape is see-through glass, or None: its material set blends or has an Alpha under 1,
@@ -444,6 +445,8 @@ HELI_GLASS = []                               # the canopy's glass vertices (nif
 _ROTOR_RE = re.compile(r"rotor|prop|blade", re.I)
 _GUN_RE = re.compile(r"(^|[^a-z])(gun|cannon|turret|barrel|minigun|gatling)", re.I)
 _NOTGUN_RE = re.compile(r"optic|sight|gunner|seat|sensor|camera", re.I)
+_MISSILE_RE = re.compile(r"missile|rocket|hellfire|(^|[^a-z])pods?([^a-z]|$)", re.I)
+_MISSILE_EMPTY_RE = re.compile(r"^(missile|rocket)s?([ ._-]?[a-z0-9]+)?$", re.I)
 if HELI:
     _rot = [o for o in objs if o.type == "MESH" and o.visible_get() and _ROTOR_RE.search(o.name)]
     for o in _rot:
@@ -571,7 +574,11 @@ elif BOATS:
                         HELI_GUN_SIDE[h[0]] = sd
                 log(f"helicopter: two guns, one each side ({', '.join(sorted(HELI_GUN))[:120]}): both fire, in turn, "
                     "fixed facing forward, as guns on pods or stub wings are")
-            elif groups:
+            for o in _meshes:                   # missile pods: parts named Missile, Rocket, Hellfire or Pod
+                if _MISSILE_RE.search(o.name) and o.name not in HELI_ROTORS and o.name not in HELI_GUN \
+                        and not _NOTGUN_RE.search(o.name):
+                    HELI_MISSILE_PODS[o.name] = [o.matrix_world @ v.co for v in o.data.vertices]
+            if groups and not twin:
                 best = max(groups, key=lambda G: max(h[2][1] for h in G))
                 HELI_GUN.update(h[0] for h in best)
                 log(f"helicopter: the gun is {', '.join(sorted(HELI_GUN))[:120]} (the gun parts nearest the nose)"
@@ -1411,7 +1418,14 @@ if COL_NAME:
             if len(cos) > 40000:                  # the hull of a fair sample is the same shape, much sooner
                 cos = cos[::len(cos) // 40000 + 1] + [max(cos, key=lambda c: c[i] * sg) for i in range(3)
                                                        for sg in (1, -1)]
-            if HELI and HELI_GUN_SIDE:
+            _pin = {}                            # missile pods out to the side: the hull stops inboard of them too
+            for pts_ in HELI_MISSILE_PODS.values():
+                xs_ = [(shift @ v).x for v in pts_]
+                if xs_ and min(xs_) > 0:
+                    _pin["R"] = min(_pin.get("R", 1e9), min(xs_))
+                elif xs_ and max(xs_) < 0:
+                    _pin["L"] = max(_pin.get("L", -1e9), max(xs_))
+            if HELI and (HELI_GUN_SIDE or ("R" in _pin and "L" in _pin)):
                 # twin side guns: the body's hull stops inboard of them, so their rounds don't start inside it
                 # and hit the helicopter (the pods, plank ends and anything else out there are left out of it)
                 _in = {}
@@ -1421,11 +1435,13 @@ if COL_NAME:
                     for v in objs[gn].data.vertices:            # the shapes are in the nif's frame by now
                         x_ = (objs[gn].matrix_world @ v.co).x
                         _in[sd] = min(_in.get(sd, 1e9), x_) if sd == "R" else max(_in.get(sd, -1e9), x_)
+                for sd_, x_ in _pin.items():
+                    _in[sd_] = min(_in.get(sd_, 1e9), x_) if sd_ == "R" else max(_in.get(sd_, -1e9), x_)
                 if "R" in _in and "L" in _in:
                     n0 = len(cos)
                     m_ = 0.05 * (_in["R"] - _in["L"])
                     cos = [c for c in cos if _in["L"] + m_ < (shift @ c).x < _in["R"] - m_] or cos
-                    log(f"helicopter: collision stops inboard of the side guns ({n0 - len(cos)} of {n0} points left out), "
+                    log(f"helicopter: collision stops inboard of the side {'guns' if HELI_GUN_SIDE else 'missile pods'} ({n0 - len(cos)} of {n0} points left out), "
                         "so their rounds start outside it")
             if BOAT_ZCUT is not None:
                 cos = [c for c in cos if c.z <= BOAT_ZCUT + 1e-6] or cos
@@ -2227,6 +2243,41 @@ if BOATS and pts:
         log(f"helicopter: gun ({', '.join(gun['src'])[:100]}) aims in node GunAim at {', '.join(f'{c:.1f}' for c in aim_piv)}"
             + ("; its barrels spin in GunSpin while it fires" if spin is not None else "")
             + f"; it fires from GunMuzzle at {', '.join(f'{c:.1f}' for c in tip)}")
+    missiles = []
+    if HELI:
+        # missiles: from your Missile empties (one per tube or pod, at its mouth), else from the front of the parts
+        # named Missile, Rocket, Hellfire or Pod, one launcher each side
+        me_ = sorted((o for o in objs if o.type == "EMPTY" and _MISSILE_EMPTY_RE.match(o.name)), key=lambda o: o.name)
+        tips, how = [], ""
+        if me_:
+            tips = [tuple(shift @ o.matrix_world.translation) for o in me_]
+            how = f"your empties {', '.join(o.name for o in me_)}"
+        elif HELI_MISSILE_PODS:
+            sides = {}
+            for pts_ in HELI_MISSILE_PODS.values():
+                ws = [shift @ v for v in pts_]
+                if ws:
+                    cx_ = sum(w.x for w in ws) / len(ws)
+                    sides.setdefault("R" if cx_ > 0 else "L" if cx_ < 0 else "C", []).extend(ws)
+            for sd in sorted(sides):
+                ws = sides[sd]
+                tips.append(((min(w.x for w in ws) + max(w.x for w in ws)) / 2, max(w.y for w in ws) + 4,
+                             (min(w.z for w in ws) + max(w.z for w in ws)) / 2))
+            how = f"the front of {', '.join(sorted(HELI_MISSILE_PODS))[:100]}"
+        for i, tip in enumerate(tips):
+            nm = f"MissileMuzzle{i + 1}"
+            old = objs.get(nm)
+            if old is not None:
+                objs.remove(old)
+            mz = objs.new(nm, None)
+            bpy.context.scene.collection.objects.link(mz)
+            mz.parent = root
+            mz.location = tip
+            boat_objs.append(mz)
+            missiles.append(nm)
+        if missiles:
+            log(f"helicopter: missiles fire from {', '.join(missiles)} ({how}): "
+                + "; ".join(', '.join(f'{c:.1f}' for c in t) for t in tips))
     if HELI and not stick:
         log("helicopter: no part named Stick or Cyclic: the pilot's hands stay where the sitting animation puts them")
     if props:
@@ -2259,6 +2310,8 @@ if BOATS and pts:
         info.update(heli=True, wheels=heli_wheels, rotors=rotors)
         if gun:
             info["gun"] = {k: v for k, v in gun.items() if k != "src" and v}
+        if missiles:
+            info["missiles"] = missiles
         if stick:
             info["stick"] = stick
     if CAR:

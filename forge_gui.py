@@ -341,6 +341,11 @@ SECTIONS = [
                    "hit, a few metres round; bullets = the vertibird minigun's plain 5mm", types=["helicopter"]),
             F("round_damage", "Round damage", width=4,
               help="helicopters with explosive rounds: each burst's damage (empty = 30)", types=["helicopter"]),
+            F("missiles", "Missiles", "choice", choices=["", "none", "unlimited"], width=9,
+              help="helicopters with missile pods (parts named Missile, Rocket, Hellfire or Pod, or empties named "
+                   "Missile at each pod's mouth): the game's missile launcher fires from them, Q switches to it in "
+                   "flight. Empty = on, using Missiles from your inventory; unlimited = no ammo needed; none = off",
+              types=["helicopter"]),
             F("beam_reach", "Beam reach (m)", width=5,
               help="how far the headlight reaches, in metres; empty = the vanilla workshop spotlight's, about 15 m. "
                    "A longer reach also aims the beam further out, flatter. Try 40 to 60 for a boat",

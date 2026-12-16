@@ -1239,6 +1239,36 @@ end;
 // ---------------------------------------------------------------- object IDs for other mods' files
 // FORGE-ID <signature> <EditorID> <object ID>: the FormID without its load-order digits, as
 // Fusion Vehicles' catalog names a record (MyMod.esp|000801)
+// a vehicle's missiles: the game's own missile launcher and its ammo, found by their EditorIDs (or the launcher
+// by the ammo it takes), so the catalog can name them
+procedure SayMissiles;
+var
+  ammo, wpn, g, r, t: IInterface;
+  i: integer;
+begin
+  ammo := FindRec('AMMO', 'AmmoMissile');
+  wpn := FindRec('WEAP', 'MissileLauncher');
+  if Assigned(ammo) and not Assigned(wpn) then begin
+    g := GroupBySignature(GameMaster, 'WEAP');
+    for i := 0 to ElementCount(g) - 1 do begin
+      r := ElementByIndex(g, i);
+      if Signature(r) <> 'WEAP' then Continue;
+      t := LinksTo(ElementByPath(r, 'DNAM\Ammo'));
+      if Assigned(t) and (GetLoadOrderFormID(t) = GetLoadOrderFormID(ammo)) then begin
+        wpn := r;
+        Break;
+      end;
+    end;
+  end;
+  if not (Assigned(ammo) and Assigned(wpn)) then begin
+    Problem('missiles: the missile launcher or its ammo (AmmoMissile) was not found in Fallout4.esm');
+    Exit;
+  end;
+  logSL.Add('FORGE-ID VWEAP missile ' + GetFileName(GetFile(wpn)) + '|' + IntToHex(FormID(wpn) and $FFFFFF, 6));
+  logSL.Add('FORGE-ID VAMMO missile ' + GetFileName(GetFile(ammo)) + '|' + IntToHex(FormID(ammo) and $FFFFFF, 6));
+  Say('missiles: ' + EditorID(wpn) + ' firing ' + EditorID(ammo));
+end;
+
 procedure SayID(sig, edid: string);
 var
   rec: IInterface;
