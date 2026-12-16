@@ -332,6 +332,10 @@ SECTIONS = [
               help="helicopters: the gun on the model (parts named Gun, Cannon or Turret; Barrel parts spin while it "
                    "fires) fires the vertibird's minigun where you aim, with 5mm rounds from your inventory. "
                    "unlimited = no ammo needed; none = no gun", types=["helicopter"]),
+            F("health", "Health", width=5,
+              help="how much damage the vehicle takes before it blows up. Empty = FO4RGE's: boats 1000, ground "
+                   "vehicles 900, helicopters 1500 (Fusion Vehicles' APC has 3000, its tank 4000)",
+              types=["boat", "vehicle", "helicopter"]),
             F("rounds", "Rounds", "choice", choices=["", "explosive", "bullets"], width=9,
               help="helicopters: what the gun fires. explosive (empty = this) = cannon rounds that burst where they "
                    "hit, a few metres round; bullets = the vertibird minigun's plain 5mm", types=["helicopter"]),

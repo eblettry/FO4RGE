@@ -198,6 +198,19 @@ def beam_args(ob):
     return None if out == [-1, -1, -1] else tuple(out)
 
 
+def with_health(v, ob):
+    """Health on the object: how much damage the vehicle takes before it blows up (Fusion Vehicles'
+    health; the defaults are a boat's 1000, a car's 900, a helicopter's 1500, the APC's 3000)"""
+    h = str(ob.get("health", "") or "").strip()
+    if h:
+        try:
+            v["health"] = max(1, int(float(h)))
+            print(f"[plugin] {ob['static']}: health {v['health']} (Health)")
+        except ValueError:
+            print(f"[plugin] !! {ob['static']}: Health must be a number, kept {v.get('health')}")
+    return v
+
+
 def set_beam(v, ob, ids, plugin_name):
     """Point the vehicle's headlight at its own beam, when it has one."""
     bid = ids.get(("LIGH", ob["static"] + "_Beam"))
@@ -444,14 +457,14 @@ def write_boat_catalog(cfg, result_path, out_data, plugin_name):
             if v is None:
                 return False
             set_beam(v, ob, ids, plugin_name)
-            vehicles[f"{plugin_name}|{fid}"] = v
+            vehicles[f"{plugin_name}|{fid}"] = with_health(v, ob)
             continue
         if ob.get("type") == "vehicle" or m.get("car"):
             v = car_entry(ob, m, plugin_name, ids, skins, pc)
             if v is None:
                 return False
             set_beam(v, ob, ids, plugin_name)
-            vehicles[f"{plugin_name}|{fid}"] = v
+            vehicles[f"{plugin_name}|{fid}"] = with_health(v, ob)
             continue
         L_m, B_m = 2 * m["half_length"] / 70, 2 * m["half_beam"] / 70
         if mass <= 0:                      # about 100 kg a square metre of deck, as small boats are
@@ -510,7 +523,7 @@ def write_boat_catalog(cfg, result_path, out_data, plugin_name):
         else:
             paints = []
         set_beam(v, ob, ids, plugin_name)
-        vehicles[f"{plugin_name}|{fid}"] = v
+        vehicles[f"{plugin_name}|{fid}"] = with_health(v, ob)
         print(f"[plugin] boat {ob['static']}: {plugin_name}|{fid}, {L_m:.1f} m x {B_m:.1f} m, {mass:.0f} kg, "
               f"{speed:.0f} km/h, fuel {v.get('fuel_type', 'none')}"
               + (f", {len(paints)} paint job(s) from your skins" if paints else ""))
