@@ -469,7 +469,10 @@ for part in job["parts"]:
     slot = part.get("slot", 0)
     mat = o.material_slots[slot].material if slot < len(o.material_slots) else None
     paths = {k: os.path.join(OUT, f"{base}_{k}.png") for k in "dns"}
-    if all(fresh(p) for p in paths.values()):
+    _bb = principled(mat)
+    _glass = _bb is not None and _bb.inputs.get("Alpha") is not None and not _bb.inputs["Alpha"].is_linked \
+        and _bb.inputs["Alpha"].default_value < 0.95 and base not in alpha_kinds()
+    if all(fresh(p) for p in paths.values()) and not _glass:     # (glass an older FO4RGE made solid: redone)
         kept += 3
         bb = principled(mat)
         if bb is not None and bb.inputs.get("Alpha") is not None and bb.inputs["Alpha"].is_linked \
@@ -526,6 +529,12 @@ for part in job["parts"]:
                     src = (src or "") + f"; see-through from {a_img.name} ({'alpha' if use_alpha_ch else 'grey'})"
                     kind = record_alpha(base, d[..., 3])
                     src += f", {'partly see-through: blended' if kind == 'soft' else 'cut out'}"
+        elif a_in is not None and a_in.default_value < 0.95:
+            # see-through all over by the material's Alpha, no image (glass, a canopy): blended
+            av = max(0.12, float(a_in.default_value))
+            d[..., 3] = av
+            kind = record_alpha(base, d[..., 3])
+            src = (src or "") + f"; see-through all over ({av:.0%} opaque, the material's Alpha): glass, blended"
         if a_in is not None and a_in.is_linked:
             warn_hidden(o, slot, base, d[..., 3])
         if col_img is not None:

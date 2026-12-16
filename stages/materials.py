@@ -254,6 +254,8 @@ def run(cfg, pdir, tools):
                 m["AlphaTest"] = True
                 m["AlphaTestRef"] = min(int(sb.get("alpha_test_ref", 8)), 8)   # only fully clear pixels cut
                 m["ZBufferWrite"] = False                  # what's behind the glass still shows
+                if "cast_shadows" not in st:               # glass lets the light through: no shadow under it
+                    m["CastShadows"] = False
                 origin = (origin + ", glass").strip(", ")
             out = os.path.join(out_root, folder, fname)
             os.makedirs(os.path.dirname(out), exist_ok=True)

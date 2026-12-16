@@ -404,7 +404,10 @@ VK = "vehicle" if CAR else "helicopter" if HELI else "boat"
 HELI_ROTORS = {}                              # object name -> "main" or "tail"
 HELI_GROUPS = {}                              # "main"/"tail" -> world-space centre of its parts
 HELI_SEATS = []                               # [verts (nif space), faces' (centre, normal)] per part named Seat
+HELI_GUN = set()                              # the gun's parts (object names)
 _ROTOR_RE = re.compile(r"rotor|prop|blade", re.I)
+_GUN_RE = re.compile(r"(^|[^a-z])(gun|cannon|turret|barrel|minigun|gatling)", re.I)
+_NOTGUN_RE = re.compile(r"optic|sight|gunner|seat|sensor|camera", re.I)
 if HELI:
     _rot = [o for o in objs if o.type == "MESH" and o.visible_get() and _ROTOR_RE.search(o.name)]
     for o in _rot:
@@ -488,6 +491,29 @@ elif BOATS:
                     "you in Blender's Front view, along its longest side); set Bow if it's the other way")
         BOAT_ROT = Matrix.Rotation(math.radians({"+Y": 0, "-Y": 180, "+X": 90, "-X": -90}[bow]), 4, "Z")
         _rv = [BOAT_ROT @ v for v in _bv]
+        if HELI:
+            # the gun: parts named Gun, Cannon, Turret or Barrel, in groups of parts that touch; the group
+            # nearest the nose is the one that aims and fires (wing pods and racks stay as they are)
+            _gc = []
+            for o in _meshes:
+                if _GUN_RE.search(o.name) and not _NOTGUN_RE.search(o.name) and o.name not in HELI_ROTORS:
+                    ws = [BOAT_ROT @ (o.matrix_world @ v.co) for v in o.data.vertices]
+                    if ws:
+                        _gc.append([o.name, [min(w[i] for w in ws) for i in range(3)], [max(w[i] for w in ws) for i in range(3)]])
+            _pad = 0.02 * max(_ey, _ex)
+            groups = []
+            for g in _gc:
+                hit_ = [G for G in groups if any(all(g[1][i] - _pad <= h[2][i] and h[1][i] - _pad <= g[2][i] for i in range(3))
+                                                for h in G)]
+                for G in hit_:
+                    groups.remove(G)
+                groups.append(sum(hit_, []) + [g])
+            if groups:
+                best = max(groups, key=lambda G: max(h[2][1] for h in G))
+                HELI_GUN.update(h[0] for h in best)
+                log(f"helicopter: the gun is {', '.join(sorted(HELI_GUN))[:120]} (the gun parts nearest the nose)"
+                    + (f"; left as they are: {', '.join(sorted(h[0] for G in groups if G is not best for h in G))[:120]}"
+                       if len(groups) > 1 else ""))
         if HELI:                                 # centred on its body, not its rotor disc
             _nb = [BOAT_ROT @ (o.matrix_world @ v.co) for o in _meshes if o.name not in HELI_ROTORS
                    for v in o.data.vertices]
@@ -820,33 +846,59 @@ _LAMP_RE = re.compile(r"head[ ._-]?(light|lamp)|search[ ._-]?light|spot[ ._-]?li
 _NOTLAMP_RE = re.compile(r"housing|body|mount|bracket|frame|case|hood", re.I)
 
 
-def _boat_part(o):
-    """remember a boat's steering wheel or propeller before its transform is baked"""
+def _boat_part(o, src_name=None):
+    """remember a boat's steering wheel or propeller before its transform is baked (src_name: the blend's
+    object it comes from, when it's a material slot's copy)"""
     if not BOATS or o.name.lower().startswith("boatwheel") or o.get("forge_moving"):
         return
     if HELI:
-        role = HELI_ROTORS.get(o.name)
+        sn = src_name or o.name
+        role = HELI_ROTORS.get(sn)
         if role and role in HELI_GROUPS:         # every part of a rotor in one node, at its hub
             pid = 201 if role == "main" else 202
             o["forge_moving"] = pid
             BOAT_PARTS.setdefault(pid, dict(kind="rotor", role=role, pivot=tuple(shift @ HELI_GROUPS[role]),
-                                            src=[], how="the middle of its parts"))["src"].append(o.name)
+                                            src=[], how="the middle of its parts"))["src"].append(sn)
             return
-        if re.search(r"(^|[^a-z])seat", o.name, re.I) and not re.search(r"belt|harness|strap", o.name, re.I):
+        if re.search(r"(^|[^a-z])seat", sn, re.I) and not re.search(r"belt|harness|strap", sn, re.I):
             me = evaluated_mesh(o)
             me.transform(shift @ o.matrix_world)
-            HELI_SEATS.append(dict(name=o.name, verts=[v.co.copy() for v in me.vertices],
-                                   faces=[(pg.center.copy(), pg.normal.copy()) for pg in me.polygons]))
+            hs = next((h_ for h_ in HELI_SEATS if h_["name"] == sn), None)
+            if hs is None:
+                hs = dict(name=sn, verts=[], faces=[])
+                HELI_SEATS.append(hs)
+            hs["verts"] += [v.co.copy() for v in me.vertices]
+            hs["faces"] += [(pg.center.copy(), pg.normal.copy()) for pg in me.polygons]
             bpy.data.meshes.remove(me)
-        if re.search(r"stick|cyclic|joystick", o.name, re.I) and not any(p["kind"] == "stick" for p in BOAT_PARTS.values()):
+        st_ = BOAT_PARTS.get(203)
+        if re.search(r"stick|cyclic|joystick", sn, re.I) and (st_ is None or st_["src"] == sn):
             ws = [shift @ (o.matrix_world @ v.co) for v in o.data.vertices]
             if ws:
-                c = [(min(w[i] for w in ws) + max(w[i] for w in ws)) / 2 for i in range(3)]
                 o["forge_moving"] = 203
-                BOAT_PARTS[203] = dict(kind="stick", pivot=(c[0], c[1], min(w.z for w in ws)), src=o.name,
-                                       top=max(w.z for w in ws), how="the bottom of the stick")
+                if st_ is None:                     # the whole object's extent, all its material slots
+                    full = [shift @ (objs[sn].matrix_world @ v.co) for v in objs[sn].data.vertices] if objs.get(sn) else ws
+                    c = [(min(w[i] for w in full) + max(w[i] for w in full)) / 2 for i in range(3)]
+                    BOAT_PARTS[203] = dict(kind="stick", pivot=(c[0], c[1], min(w.z for w in full)), src=sn,
+                                           top=max(w.z for w in full), how="the bottom of the stick")
                 return
-        if _LAMP_RE.search(o.name) and not _NOTLAMP_RE.search(o.name):
+        # a gun: parts named Gun, Cannon or Turret aim with the camera (node GunAim), Barrel parts in it spin
+        # while it fires (node GunSpin)
+        if sn in HELI_GUN:
+            ws = [shift @ (o.matrix_world @ v.co) for v in o.data.vertices]
+            if ws:
+                barrel = bool(re.search(r"barrel|gatling", sn, re.I))
+                pid = 204 if barrel else 205
+                o["forge_moving"] = pid
+                bp = BOAT_PARTS.setdefault(pid, dict(kind="barrel" if barrel else "gun", src=[], lo=None, hi=None))
+                if sn not in bp["src"]:
+                    bp["src"].append(sn)
+                lo_ = [min(w[i] for w in ws) for i in range(3)]
+                hi_ = [max(w[i] for w in ws) for i in range(3)]
+                bp["lo"] = lo_ if bp["lo"] is None else [min(a_, b_) for a_, b_ in zip(bp["lo"], lo_)]
+                bp["hi"] = hi_ if bp["hi"] is None else [max(a_, b_) for a_, b_ in zip(bp["hi"], hi_)]
+                bp["pivot"] = tuple((a_ + b_) / 2 for a_, b_ in zip(bp["lo"], bp["hi"]))
+                return
+        if _LAMP_RE.search(sn) and not _NOTLAMP_RE.search(sn):
             o["forge_moving"] = 301
         return
     if CAR:
@@ -949,7 +1001,7 @@ for sh in SHAPES:
     src_slot = int(sh.get("material_slot", 0))
     src_mat = o.material_slots[src_slot].material if src_slot < len(o.material_slots) else None
     _decimate(o)
-    _boat_part(o)
+    _boat_part(o, sh["object"])
     bake_transform(o)
     fix_uvs(o, src_mat)
     # Triangulate here, the way Blender's viewport does: PyNifly's own triangulation gets faces
@@ -1633,15 +1685,64 @@ if BOATS and pts:
             z = max(c.z for c in up) if up else min(v.z for v in vs) + 0.45 * (max(v.z for v in vs) - min(v.z for v in vs))
             return (round(cx, 1), round(y0 + 0.45 * (y1 - y0), 1), round(z, 1))
         _cs = sorted((_cushion(sp) + (sp["name"],) for sp in HELI_SEATS), key=lambda c: -c[1])
-        seat = (_cs[0][0], _cs[0][1], _cs[0][2] - SIT_DROP)
-        log(f"helicopter: the pilot sits on {_cs[0][3]} (cushion {_cs[0][2]:.1f}): marker {seat[0]:.1f}, "
-            f"{seat[1]:.1f}, {seat[2]:.1f}" + (f"; followers sit on {', '.join(c[3] for c in _cs[1:])}" if _cs[1:] else "")
-            + ". Add an empty named Seat on the cushion to place the pilot yourself")
-        HELI_SEATS[:] = [dict(name=c[3], at=(c[0], c[1], c[2] - SIT_DROP)) for c in _cs[1:]]
+        # tandem (a narrow cockpit, seats one behind the other, as attack helicopters): the pilot flies from
+        # the back and a follower takes the gunner's seat in front; side by side: the pilot on the left and
+        # a follower on their right
+        f0 = _cs[0]
+        _cw = [abs(p_[0]) for p_ in _hv if abs(p_[1] - f0[1]) < 30 and f0[2] < p_[2] < f0[2] + 60]
+        # (most of the points: a pylon or pod level with the seat isn't the cockpit's side)
+        cockpit_half = sorted(_cw)[int(0.95 * (len(_cw) - 1))] if _cw else half_beam
+        side = [c for c in _cs[1:] if abs(c[1] - f0[1]) < 30 and abs(c[0] - f0[0]) > 30]
+        behind = [c for c in _cs[1:] if c[1] < f0[1] - 30]
+        if side:                                      # two seats side by side: left one the pilot's
+            pil, fol = sorted([f0, side[0]], key=lambda c: c[0])
+            how = "side by side: you on the left, a follower on your right"
+        elif behind:                                  # two seats one behind the other
+            pil, fol = behind[0], f0
+            how = "one behind the other: you fly from the back, a follower in the front (gunner's) seat"
+        elif abs(f0[0]) > 15:                         # one seat found off the middle: its pair mirrors it
+            pil = (-abs(f0[0]), f0[1], f0[2], f0[3])
+            fol = (abs(f0[0]), f0[1], f0[2], f0[3] + " (mirrored)")
+            how = "side by side: you on the left, a follower on your right"
+        elif cockpit_half < 70:                       # narrow: a second seat behind, found by looking down
+            tree = _boat_tree()
+            run, found = [], None
+            for k in range(12, 36):
+                y = f0[1] - 5 * k
+                hit = tree.ray_cast(Vector((f0[0], y, f0[2] + 70)), Vector((0, 0, -1)))
+                ok_ = hit[0] is not None and hit[1].z > 0.7 and f0[2] - 10 <= hit[0].z <= f0[2] + 45
+                if ok_ and (not run or abs(hit[0].z - run[-1][1]) < 6):
+                    run.append((y, hit[0].z))
+                else:
+                    if len(run) >= 4:
+                        found = run
+                        break
+                    run = [(y, hit[0].z)] if ok_ else []
+            found = found or (run if len(run) >= 4 else None)
+            if found:
+                pil = (f0[0], round(sum(r_[0] for r_ in found) / len(found), 1), round(max(r_[1] for r_ in found), 1), "the seat behind")
+            else:
+                pil = (f0[0], round(f0[1] - 85, 1), round(f0[2] + 20, 1),
+                       "behind, estimated (the model has no seat there: 1.2 m behind the front one and 0.3 m higher, "
+                       "as attack helicopters' pilots sit)")
+            fol = f0
+            how = (f"one behind the other (the cockpit is {2 * cockpit_half / 70:.2f} m wide): you fly from the back, "
+                   "a follower in the front (gunner's) seat")
+        else:                                         # one seat in the middle of a wide cabin
+            pil = f0
+            fol = (round(f0[0] + 45, 1), f0[1], f0[2], "beside you")
+            how = "a follower on your right"
+        seat = (pil[0], pil[1], pil[2] - SIT_DROP)
+        log(f"helicopter: seats {how}. Pilot: {pil[3]} (cushion {pil[2]:.1f}), marker {seat[0]:.1f}, {seat[1]:.1f}, "
+            f"{seat[2]:.1f}; follower: {fol[3]} at {fol[0]:.1f}, {fol[1]:.1f}. Empties named Seat and Passenger "
+            "on the cushions place them yourself")
+        HELI_SEATS[:] = [dict(name=fol[3], at=(fol[0], fol[1], fol[2] - SIT_DROP))] + \
+            [dict(name=c[3], at=(c[0], c[1], c[2] - SIT_DROP)) for c in _cs[1:] if c not in (pil, fol)]
     elif HELI:
         seat = (0.0, round(0.3 * half_length, 1), round(lo[2] + 0.3 * (hi[2] - lo[2]), 1))
         log(f"helicopter: no part named Seat: the pilot sits at {seat[0]:.1f}, {seat[1]:.1f}, {seat[2]:.1f}; add "
             "an empty named Seat in Blender, on the cushion, to place them yourself")
+        HELI_SEATS[:] = [dict(name="beside you", at=(seat[0] + 45, seat[1], seat[2]))]
     else:
         seat = _find_boat_seat(half_length, hull_top)
     markers = [(seat[0], seat[1], seat[2], 0.0)]          # facing the bow
@@ -1794,21 +1895,81 @@ if BOATS and pts:
             if bp["role"] == "tail" and abs(ax.x) >= max(abs(ax.y), abs(ax.z)):
                 ax = Vector((1.0 if ax.x >= 0 else -1.0, 0.0, 0.0))
             rad = max((v - ax * v.dot(ax)).length for v in vs)
+            # the blades: runs of directions round the hub where the outer half of the rotor has vertices
+            u_ = Vector((0, 1, 0)) if abs(ax.y) < 0.9 else Vector((1, 0, 0))
+            u_ = (u_ - ax * u_.dot(ax)).normalized()
+            w_ = ax.cross(u_)
+            bins = [False] * 90
+            for v in vs:
+                q_ = v - ax * v.dot(ax)
+                if q_.length > 0.5 * rad:
+                    bins[int((math.degrees(math.atan2(q_.dot(w_), q_.dot(u_))) % 360) / 4) % 90] = True
+            for i in range(90):                    # a blade with a gap in it (holes, a cuff) is still one
+                if not bins[i] and bins[i - 1] and bins[(i + 1) % 90]:
+                    bins[i] = True
+            blades = sum(1 for i in range(90) if bins[i] and not bins[i - 1])
+            if not 2 <= blades <= 8:
+                blades = 4 if all(bins) or not any(bins) else max(2, min(8, blades))
             rotors.append(dict(node=name, axis=[round(c, 3) for c in ax], pivot=[round(c, 1) for c in bp["pivot"]],
-                               radius=round(rad, 1)))
-            log(f"helicopter: {bp['role']} rotor ({', '.join(bp['src'])[:100]}) spins in node {name} at "
+                               radius=round(rad, 1), blades=blades))
+            log(f"helicopter: {bp['role']} rotor ({', '.join(dict.fromkeys(bp['src']))[:100]}) spins in node {name} at "
                 f"{', '.join(f'{c:.1f}' for c in bp['pivot'])} ({bp['how']}), about {', '.join(f'{c:.2f}' for c in ax)}; "
-                f"{2 * rad / 70:.1f} m across")
+                f"{2 * rad / 70:.1f} m across, {blades} blades")
         elif bp["kind"] == "stick":
             node, vs = _part_node("Stick", pid, bp["pivot"])
             if node is None:
                 continue
             h = bp["top"] - bp["pivot"][2]
+            far = math.hypot(bp["pivot"][0] - seat[0], bp["pivot"][1] - seat[1])
+            if far > 70:
+                log(f"helicopter: flight stick {bp['src']} is at another seat ({far / 70:.1f} m from the pilot's): it stays "
+                    "put and the pilot's hands stay where the sitting animation puts them. Name the pilot's stick Stick")
+                continue
             stick = dict(node="Stick", axis=[0.0, 1.0, 0.0], turn_deg=10.0, pitch_deg=10.0,
                          left_hand=[0.0, 0.0, round(h * 0.6, 1)], right_hand=[0.0, 0.0, round(h * 0.92, 1)],
                          left_grip=[0.0, 0.0, -1.0], right_grip=[0.0, 0.0, -1.0], grip_radius=1.5)
             log(f"helicopter: flight stick {bp['src']} tilts in node Stick at {', '.join(f'{c:.1f}' for c in bp['pivot'])} "
                 f"({bp['how']}), {h / 70:.2f} m tall; the pilot's hands on it")
+    gun = None
+    gp = BOAT_PARTS.get(205) or BOAT_PARTS.get(204)
+    if HELI and gp:
+        # the gun: GunAim at the turret's middle turns to the aim; GunSpin (the barrels) under it at their axis;
+        # GunMuzzle at the barrels' tip, where the shots come from
+        aim_piv = tuple(gp["pivot"])
+        aim_node, _ = _part_node("GunAim", 205, aim_piv) if 205 in BOAT_PARTS else (None, [])
+        if aim_node is None:
+            aim_node = objs.new("GunAim", None)
+            bpy.context.scene.collection.objects.link(aim_node)
+            aim_node.parent = root
+            aim_node.location = aim_piv
+            boat_objs.append(aim_node)
+        tip_src = BOAT_PARTS.get(204) or gp
+        spin = None
+        if 204 in BOAT_PARTS:
+            bb = BOAT_PARTS[204]
+            sp_piv = ((bb["lo"][0] + bb["hi"][0]) / 2, (bb["lo"][1] + bb["hi"][1]) / 2, (bb["lo"][2] + bb["hi"][2]) / 2)
+            spin, _ = _part_node("GunSpin", 204, sp_piv)
+            if spin is not None:
+                spin.parent = aim_node
+                spin.location = tuple(a_ - b_ for a_, b_ in zip(sp_piv, aim_piv))
+            ext = [bb["hi"][i] - bb["lo"][i] for i in range(3)]
+            if ext[1] < max(ext[0], ext[2]):
+                log("helicopter: !! the barrels don't point forward (+Y) in the model: Fusion Vehicles spins them "
+                    "about Y, so they'll wobble. Turn the gun to face forward in Blender")
+        tip = ((tip_src["lo"][0] + tip_src["hi"][0]) / 2, tip_src["hi"][1], (tip_src["lo"][2] + tip_src["hi"][2]) / 2)
+        old = objs.get("GunMuzzle")
+        if old is not None:
+            objs.remove(old)
+        mz = objs.new("GunMuzzle", None)
+        bpy.context.scene.collection.objects.link(mz)
+        mz.parent = aim_node
+        mz.location = tuple(a_ - b_ for a_, b_ in zip(tip, aim_piv))
+        boat_objs.append(mz)
+        gun = dict(muzzle="GunMuzzle", aims="GunAim", spins="GunSpin" if spin is not None else None,
+                   src=(BOAT_PARTS.get(205) or {}).get("src", []) + (BOAT_PARTS.get(204) or {}).get("src", []))
+        log(f"helicopter: gun ({', '.join(gun['src'])[:100]}) aims in node GunAim at {', '.join(f'{c:.1f}' for c in aim_piv)}"
+            + ("; its barrels spin in GunSpin while it fires" if spin is not None else "")
+            + f"; it fires from GunMuzzle at {', '.join(f'{c:.1f}' for c in tip)}")
     if HELI and not stick:
         log("helicopter: no part named Stick or Cyclic: the pilot's hands stay where the sitting animation puts them")
     if props:
@@ -1839,6 +2000,8 @@ if BOATS and pts:
         info["lamps"] = boat_lamps
     if HELI:
         info.update(heli=True, wheels=heli_wheels, rotors=rotors)
+        if gun:
+            info["gun"] = {k: v for k, v in gun.items() if k != "src" and v}
         if stick:
             info["stick"] = stick
     if CAR:
@@ -2783,7 +2946,8 @@ if BOATS:
         except (OSError, ValueError):
             _bi = {}
         for _nn in ([_bi["steering"]["node"]] if _bi.get("steering") else []) + [p["node"] for p in _bi.get("propeller_spin", [])] \
-                + [p["node"] for p in _bi.get("rotors", [])] + ([_bi["stick"]["node"]] if _bi.get("stick") else []):
+                + [p["node"] for p in _bi.get("rotors", [])] + ([_bi["stick"]["node"]] if _bi.get("stick") else []) \
+                + ([_bi["gun"]["spins"]] if _bi.get("gun", {}).get("spins") else []):
             _no = objs.get(_nn)
             if _no is None or not [c for c in _no.children if c.type == "MESH"]:
                 fail(f"{VK}: node {_nn} missing in the nif, or nothing under it")

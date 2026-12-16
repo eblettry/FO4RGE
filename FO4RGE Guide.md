@@ -240,10 +240,17 @@ Helicopters you fly with Fusion Vehicles' rotor flight, as its Ka-26 and vertibi
 - **The rotors:** parts named *Rotor*, *Prop* or *Blade*. The flat one lying down is the main rotor, the one standing up the tail rotor. Each rotor goes in its own node (`RotorMain`, `RotorTail`) at its hub, and Fusion Vehicles spins them. Several parts can make up one rotor (separate blades, the hub).
 - **The body:** the origin on the ground under the middle of the body. The collision is one convex hull of the body, without the rotors.
 - **Where it stands:** four empty wheel nodes at the corners of its lowest parts (the skids or the wheels), for landing.
-- **The pilot:** sits on the part named *Seat*. If there are several, the pilot takes the front one and followers take the others. Put an empty named **Seat** on the cushion to choose yourself. A part named *Stick* or *Cyclic* goes in a node that tilts as you fly, with the pilot's hands on it.
-- **The catalog:** cruise and boost speeds, climb, sink and turn rates after the Ka-26, physics scaled to its weight, the vertibird's sounds and a headlight under the nose (or from a part named *Searchlight* or *Spotlight*). Your skins become paint jobs in Customize.
+- **The seats:** found from the parts named *Seat* and the cockpit's width.
+  - Narrow cockpit (seats one behind the other, as attack helicopters): you fly from the back and a follower takes the front gunner's seat. If the model has no rear seat, it's placed 1.2 m behind the front one and 0.3 m higher.
+  - Wide cockpit: a follower sits on your right.
+  - Put empties named **Seat** (you) and **Passenger** (a follower) on the cushions to choose yourself.
+- **The stick:** a part named *Stick* or *Cyclic* at your seat goes in a node that tilts as you fly, with your hands on it.
+- **The gun:** parts named *Gun*, *Cannon* or *Turret* (the group nearest the nose; wing pods stay as they are) aim where you aim, and parts named *Barrel* spin while it fires. It fires the vertibird's minigun with 5mm rounds from your inventory. **Weapon:** `unlimited` for no ammo, `none` for no gun.
+- **The catalog:** cruise and boost speeds, climb, sink and turn rates after the Ka-26, the rotors turning slower the more blades the main rotor has (so they don't look still when the frame rate drops), physics scaled to its weight, the vertibird's sounds and a headlight under the nose (or from a part named *Searchlight* or *Spotlight*). Your skins become paint jobs in Customize.
 
-Settings: **Front** (empty = away from the tail: parts named *Tail*, or the tail rotor), **Top speed** (its boost; empty = 160 km/h; it cruises at two thirds of it), **Mass** (empty = about 400 kg per metre of length), **Fuel** (coolant by default), **Followers** and the beam settings, as for boats.
+Settings: **Front** (empty = away from the tail: parts named *Tail*, or the tail rotor), **Top speed** (its boost; empty = 100 km/h; it cruises at two thirds of it; faster makes the game stutter as it streams the world in), **Mass** (empty = about 400 kg per metre of length), **Fuel** (coolant by default), **Followers** and the beam settings, as for boats.
+
+Glass: a material whose Alpha is turned down in Blender (no image) comes out as see-through glass that casts no shadow, so a canopy can be flown through in first person. Keep **Split meshes by material** ticked when you make the project, so the glass is its own part.
 
 Models made for renders or other games often have hundreds of thousands of faces. **Face budget** (Model section) thins the big parts until the whole model fits, and keeps the small ones whole. Left empty, a model over 300,000 triangles is thinned to 200,000. Set 0 to keep every face.
 

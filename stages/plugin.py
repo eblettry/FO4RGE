@@ -225,7 +225,7 @@ def heli_entry(ob, m, plugin_name, ids, skins, pc):
     sink, turn), its rotors spinning, wheel nodes where it stands, the vertibird's sounds, physics scaled
     to its weight"""
     try:
-        speed = float(ob.get("top_speed") or 160)
+        speed = float(ob.get("top_speed") or 100)
         mass = float(ob.get("mass") or 0)
     except ValueError:
         print(f"[plugin] !! helicopter {ob['static']}: Top speed and Mass must be numbers")
@@ -234,12 +234,16 @@ def heli_entry(ob, m, plugin_name, ids, skins, pc):
     if mass <= 0:                          # about 400 kg a metre of length (the Ka-26: 3000 kg, 7.8 m)
         mass = round(max(600.0, 400.0 * L_m), -1)
     k = mass / 3000.0                      # the Ka-26's inertia and brakes, scaled to the weight
+    # the rotors turn slower the more blades the main rotor has: at a real rotor's speed, a frame rate
+    # dip makes four blades move a quarter turn a frame, and they look still (the tail rotor shares it)
+    blades = max([r_.get("blades", 3) for r_ in m["rotors"] if r_["node"] == "RotorMain"] or [3])
+    rpm = int(min(300, 480 / blades))
     fuel = str(ob.get("fuel", "") or "").strip().lower()
     v = {"editor_id": ob["static"], "build_class": "light_aircraft", "health": 1500,
          "explosion": "Fallout4.esm|023D3B", "trunk": 100, "chase_distance": round(max(900.0, 70.0 * L_m * 2.2), -1),
          "rotor": {"flight": {"cruise_kmh": round(0.65 * speed), "boost_kmh": round(speed),
                               "climb": 7.0, "sink": 6.0, "turn_deg_per_s": 55.0, "cruise_lean_deg": 10.0},
-                   "rotors": {"rpm": 300, "nodes": [{"node": r_["node"], "axis": r_["axis"]} for r_ in m["rotors"]]}},
+                   "rotors": {"rpm": rpm, "nodes": [{"node": r_["node"], "axis": r_["axis"]} for r_ in m["rotors"]]}},
          "sounds": {"engine_start": {"start_sndr": "Fallout4.esm|1886EF"},
                     "motor": {"start_sndr": "Fallout4.esm|2216C4", "stop_sndr": "Fallout4.esm|2216C9",
                               "rtpc": "throttle", "pitch": [1.0, 1.2]},
@@ -268,6 +272,21 @@ def heli_entry(ob, m, plugin_name, ids, skins, pc):
         return None
     if m.get("stick"):
         v["rider"] = {"steering": m["stick"]}
+    wpn = str(ob.get("weapon", "") or "").strip().lower()
+    if m.get("gun") and wpn != "none":
+        # the vertibird's minigun, from the model's gun: it aims with the camera (GunAim), its barrels spin
+        # while it fires (GunSpin)
+        mz = {"node": m["gun"]["muzzle"], "aims": m["gun"]["aims"]}
+        if m["gun"].get("spins"):
+            mz["spins"] = m["gun"]["spins"]
+        v["weapons"] = [{"weapon": "Fallout4.esm|064B87", "name": "Nose gun", "muzzles": [mz],
+                         "fire_sndr": "Fallout4.esm|0B21DA", "aim": {"yaw_deg": 110.0, "pitch_deg": [-60.0, 15.0]},
+                         "shots_per_charge": 120, "recharge_seconds": 8.0}]
+        if wpn != "unlimited":
+            v["weapons"][0]["ammo"] = "Fallout4.esm|01F66C"
+    elif wpn not in ("", "none"):
+        print(f"[plugin] !! helicopter {ob['static']}: Weapon is {wpn}, but the model has no gun (name its parts Gun, "
+              "Cannon or Turret, the barrels Barrel, and build the Model step again)")
     if m.get("lamps"):
         v["fx"] = {"headlight": "Fallout4.esm|22B18F", "lamps": {"at": m["lamps"]}}
     v["seats"] = [{"offset": [0.0, 0.0, 0.0]}] + m.get("followers", [])
@@ -280,8 +299,9 @@ def heli_entry(ob, m, plugin_name, ids, skins, pc):
     if paints:
         v["paints"] = paints
     print(f"[plugin] helicopter {ob['static']}: {L_m:.1f} m long, {mass:.0f} kg, cruise {0.65 * speed:.0f} / "
-          f"boost {speed:.0f} km/h, {len(m['rotors'])} rotor(s), {len(v['seats']) - 1} follower seat(s), "
-          f"fuel {v.get('fuel_type', 'none')}" + (f", {len(paints) - 1} paint job(s) from your skins" if paints else ""))
+          f"boost {speed:.0f} km/h, {len(m['rotors'])} rotor(s) at {rpm} rpm, {len(v['seats']) - 1} follower seat(s), "
+          + ("a nose gun" + (" with spinning barrels" if m["gun"].get("spins") else "") + ", " if v.get("weapons") else "")
+          + f"fuel {v.get('fuel_type', 'none')}" + (f", {len(paints) - 1} paint job(s) from your skins" if paints else ""))
     return v
 
 

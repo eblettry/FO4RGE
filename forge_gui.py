@@ -304,8 +304,9 @@ SECTIONS = [
                    "blend if that's a believable vehicle, else 4.5", types=["vehicle"]),
             F("top_speed", "Top speed (km/h)", width=7,
               help="the fastest it goes, in km/h; empty = 50 for a boat (Fusion Vehicles' jet boat does 70, "
-                   "the fishing boat 30), 110 for a vehicle (the sedan does 125), 160 for a helicopter (its boost; "
-                   "it cruises at two thirds of it; the vertibird boosts to 113, the Ka-26 to 140)", types=["boat", "vehicle", "helicopter"]),
+                   "the fishing boat 30), 110 for a vehicle (the sedan does 125), 100 for a helicopter (its boost; "
+                   "it cruises at two thirds of it; the vertibird boosts to 113, the Ka-26 to 140; faster makes the "
+                   "game stutter as it streams the world in)", types=["boat", "vehicle", "helicopter"]),
             F("mass", "Mass (kg)", width=7,
               help="its weight in kilograms; empty = worked out from its size (a sedan is about 1800)",
               types=["boat", "vehicle", "helicopter"]),
@@ -317,6 +318,10 @@ SECTIONS = [
                    "deck around the driver, vehicles: one beside the driver; 0 = none. Empties named "
                    "PassengerStand (on the deck) or Passenger (on a cushion) in Blender place them yourself",
               types=["boat", "vehicle", "helicopter"]),
+            F("weapon", "Weapon", "choice", choices=["", "unlimited", "none"], width=9,
+              help="helicopters: the gun on the model (parts named Gun, Cannon or Turret; Barrel parts spin while it "
+                   "fires) fires the vertibird's minigun where you aim, with 5mm rounds from your inventory. "
+                   "unlimited = no ammo needed; none = no gun", types=["helicopter"]),
             F("beam_reach", "Beam reach (m)", width=5,
               help="how far the headlight reaches, in metres; empty = the vanilla workshop spotlight's, about 15 m. "
                    "A longer reach also aims the beam further out, flatter. Try 40 to 60 for a boat",
