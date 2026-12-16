@@ -205,6 +205,12 @@ def run(cfg, pdir, tools):
             base = bs(st["textures"])
             d_base = base + suf
             ns_base = base + suf if (suf and skin.get("own_maps", False)) else base
+            # "Textures from" (e.g. rib_fittings=_pw): this skin uses another suffix's textures for a set,
+            # so several skins can share one set of image files
+            for pair in str(skin.get("textures_from", "") or "").replace(";", ",").split(","):
+                k, _, v = pair.partition("=")
+                if suf and k.strip() == name and v.strip():
+                    d_base = ns_base = base + v.strip()
             m["DiffuseTexture"] = d_base + "_d.dds"
             m["NormalTexture"] = ns_base + "_n.dds"
             m["SmoothSpecTexture"] = ns_base + "_s.dds"

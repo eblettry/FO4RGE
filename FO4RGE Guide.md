@@ -357,7 +357,7 @@ When a project is added to a plugin another of your projects builds, its release
 | Template folder | a folder under `Data\Materials` whose .bgsm settings are copied; empty = defaults |
 | Cast / receive shadows | for every material |
 | Material sets | one row per material: alpha blend, alpha, two-sided |
-| Skins | suffix, Material Swap EditorID, which sets it changes, own normal/spec maps |
+| Skins | suffix, Material Swap EditorID, which sets it changes, own normal/spec maps, Textures from (sets that use another skin's image files, e.g. `rib_fittings=_pw`, so several skins share one set) |
 
 ### Plugin
 

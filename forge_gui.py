@@ -166,6 +166,10 @@ SECTIONS = [
                    "section, comma-separated, e.g. rib_hull, rib_outboard. Empty = all of them. The sets left "
                    "out keep the default look"),
             F("own_maps", "Own normal/spec maps", "bool", default=False),
+            F("textures_from", "Textures from", width=30,
+              help="optional: sets that use another skin's image files instead of their own, as set=suffix, "
+                   "comma-separated, e.g. rib_fittings=_pw, rib_outboard=_pw (uses rib_fittings_pw_d/_n/_s). "
+                   "Lets several skins share one set of textures"),
         ], new={"suffix": "_new", "own_maps": False}),
     ]),
     ("Plugin", "The .esp: where the objects show up in the workshop and what they cost.", [
