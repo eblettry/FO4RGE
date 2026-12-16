@@ -254,6 +254,12 @@ def run(cfg, pdir, tools):
                 m["AlphaTest"] = True
                 m["AlphaTestRef"] = min(int(sb.get("alpha_test_ref", 8)), 8)   # only fully clear pixels cut
                 m["ZBufferWrite"] = False                  # what's behind the glass still shows
+                ga = (alpha_kind.get("_glass_alpha") or {}).get(base.split("\\")[-1])
+                if ga is not None and "alpha" not in sb and "Alpha" not in sb:
+                    # flat glass (the blend material's Alpha, no image): the opacity is here, the
+                    # texture is solid, as the glass that shows in game; nothing to cut out
+                    m["Alpha"] = float(ga)
+                    m["AlphaTest"] = False
                 if "cast_shadows" not in st:               # glass lets the light through: no shadow under it
                     m["CastShadows"] = False
                 origin = (origin + ", glass").strip(", ")
