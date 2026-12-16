@@ -20,7 +20,7 @@ def q(s):
     return "'" + str(s).replace("'", "''") + "'"
 
 
-SIGS = {"static": "STAT", "container": "CONT", "furniture": "FURN", "bed": "FURN", "light": "LIGH", "switch": "ACTI", "door": "DOOR", "boat": "FURN", "vehicle": "FURN"}
+SIGS = {"static": "STAT", "container": "CONT", "furniture": "FURN", "bed": "FURN", "light": "LIGH", "switch": "ACTI", "door": "DOOR", "boat": "FURN", "vehicle": "FURN", "helicopter": "FURN"}
 LIGHT_COLOURS = {"warm": (255, 210, 160), "white": (255, 250, 240), "cool": (205, 225, 255),
                  "yellow": (255, 230, 120), "red": (255, 60, 40), "green": (90, 255, 110), "blue": (90, 140, 255)}
 
@@ -206,6 +206,85 @@ def set_beam(v, ob, ids, plugin_name):
         print(f"[plugin] {ob['static']}: headlight beam {ob['static']}_Beam")
 
 
+def paint_jobs(ob, ids, skins, pc, plugin_name):
+    """skins as paint jobs, switched in Fusion Vehicles' Customize menu (the default first)"""
+    paints = []
+    for sk in skins:
+        sid = ids.get(("MSWP", sk["swap"]))
+        if sid:
+            nm = next((o.get("name") for o in pc.get("objects", []) if o.get("skin") == sk["suffix"]),
+                      sk["suffix"].strip("_").upper())
+            paints.append({"name": nm, "swap": f"{plugin_name}|{sid}"})
+    if paints and not ob.get("skin"):
+        return [{"name": ob.get("name", "Default")}] + paints
+    return []
+
+
+def heli_entry(ob, m, plugin_name, ids, skins, pc):
+    """a helicopter's catalog entry, after Fusion Vehicles' own Ka-26: rotor flight (cruise, boost, climb,
+    sink, turn), its rotors spinning, wheel nodes where it stands, the vertibird's sounds, physics scaled
+    to its weight"""
+    try:
+        speed = float(ob.get("top_speed") or 160)
+        mass = float(ob.get("mass") or 0)
+    except ValueError:
+        print(f"[plugin] !! helicopter {ob['static']}: Top speed and Mass must be numbers")
+        return None
+    L_m, B_m = 2 * m["half_length"] / 70, 2 * m["half_beam"] / 70
+    if mass <= 0:                          # about 400 kg a metre of length (the Ka-26: 3000 kg, 7.8 m)
+        mass = round(max(600.0, 400.0 * L_m), -1)
+    k = mass / 3000.0                      # the Ka-26's inertia and brakes, scaled to the weight
+    fuel = str(ob.get("fuel", "") or "").strip().lower()
+    v = {"editor_id": ob["static"], "build_class": "light_aircraft", "health": 1500,
+         "explosion": "Fallout4.esm|023D3B", "trunk": 100, "chase_distance": round(max(900.0, 70.0 * L_m * 2.2), -1),
+         "rotor": {"flight": {"cruise_kmh": round(0.65 * speed), "boost_kmh": round(speed),
+                              "climb": 7.0, "sink": 6.0, "turn_deg_per_s": 55.0, "cruise_lean_deg": 10.0},
+                   "rotors": {"rpm": 300, "nodes": [{"node": r_["node"], "axis": r_["axis"]} for r_ in m["rotors"]]}},
+         "sounds": {"engine_start": {"start_sndr": "Fallout4.esm|1886EF"},
+                    "motor": {"start_sndr": "Fallout4.esm|2216C4", "stop_sndr": "Fallout4.esm|2216C9",
+                              "rtpc": "throttle", "pitch": [1.0, 1.2]},
+                    "flight": {"start_sndr": "Fallout4.esm|2305D4", "rtpc": "throttle", "pitch": [1.0, 1.3]},
+                    "headlight_on": {"start_sndr": "Fallout4.esm|0481C0"},
+                    "headlight_off": {"start_sndr": "Fallout4.esm|0481C1"}},
+         "back": True,
+         "wheels": [dict({"node": w["node"], "axle": w["axle"]}, **({"handbrake": True} if w["handbrake"] else {}))
+                    for w in m["wheels"]],
+         "physics": {"chassis": {"mass": mass, "unit_inertia_yaw": round(8.0 * max(0.5, k ** 0.5), 1),
+                                 "unit_inertia_roll": round(6.0 * max(0.5, k ** 0.5), 1),
+                                 "unit_inertia_pitch": round(8.0 * max(0.5, k ** 0.5), 1)},
+                     "driver_input": {"steer_seconds": 0.4, "auto_reverse": False},
+                     "engine": {"resistance_factor_at_min_rpm": 0.0, "resistance_factor_at_opt_rpm": 0.0,
+                                "resistance_factor_at_max_rpm": 0.0},
+                     "transmission": {"gear_ratios": [1.0], "top_speed_kmh": round(speed)},
+                     "brake": {"max_braking_torque": round(4500.0 * k)},
+                     "wheel": {"radius": 0.2, "width": 0.15, "mass": 20.0, "friction": 1.2},
+                     "suspension": {"suspension_length": 0.2, "suspension_sag": 0.07, "suspension_strength": 35.0,
+                                    "damping_compression": 3.0, "damping_relaxation": 2.0},
+                     "aerodynamics": {"drag_coefficient": 0.0, "lift_coefficient": 0.0, "extra_gravity": [0.0, 0.0, 0.0]},
+                     "velocity_damper": {"normal_spin_damping": 0.0, "collision_threshold": 100.0}}}
+    if not m["rotors"]:
+        print(f"[plugin] !! helicopter {ob['static']}: no rotor in the model (name its parts Rotor, Prop or Blade "
+              "and build the Model step again)")
+        return None
+    if m.get("stick"):
+        v["rider"] = {"steering": m["stick"]}
+    if m.get("lamps"):
+        v["fx"] = {"headlight": "Fallout4.esm|22B18F", "lamps": {"at": m["lamps"]}}
+    v["seats"] = [{"offset": [0.0, 0.0, 0.0]}] + m.get("followers", [])
+    if fuel == "none":
+        v["fuel"] = False
+    else:
+        v["fuel_type"] = FUEL.get(fuel, "coolant")
+        v["fuel_rate"] = 1.5
+    paints = paint_jobs(ob, ids, skins, pc, plugin_name)
+    if paints:
+        v["paints"] = paints
+    print(f"[plugin] helicopter {ob['static']}: {L_m:.1f} m long, {mass:.0f} kg, cruise {0.65 * speed:.0f} / "
+          f"boost {speed:.0f} km/h, {len(m['rotors'])} rotor(s), {len(v['seats']) - 1} follower seat(s), "
+          f"fuel {v.get('fuel_type', 'none')}" + (f", {len(paints) - 1} paint job(s) from your skins" if paints else ""))
+    return v
+
+
 def car_entry(ob, m, plugin_name, ids, skins, pc):
     """a ground vehicle's catalog entry, after Fusion Vehicles' own sedan: its wheels, suspension that
     holds the body where the model shows it, the driver's hands on the steering wheel, headlights,
@@ -301,7 +380,7 @@ def write_boat_catalog(cfg, result_path, out_data, plugin_name):
     """the catalog that makes this project's boats drivable with Fusion Vehicles
     (github.com/Bryant-21/b21_vehicles): one entry per boat, keyed by its furniture record"""
     pc = cfg["plugin"]
-    boats = [ob for ob in pc.get("objects", []) if ob.get("type") in ("boat", "vehicle")]
+    boats = [ob for ob in pc.get("objects", []) if ob.get("type") in ("boat", "vehicle", "helicopter")]
     cdir = os.path.join(out_data, "F4SE", "Plugins", "B21_Vehicles")
     cpath = os.path.join(cdir, boat_catalog_name(cfg))
     if not boats:
@@ -334,6 +413,13 @@ def write_boat_catalog(cfg, result_path, out_data, plugin_name):
         except ValueError:
             print(f"[plugin] !! boat {ob['static']}: Top speed and Mass must be numbers")
             return False
+        if ob.get("type") == "helicopter" or m.get("heli"):
+            v = heli_entry(ob, m, plugin_name, ids, skins, pc)
+            if v is None:
+                return False
+            set_beam(v, ob, ids, plugin_name)
+            vehicles[f"{plugin_name}|{fid}"] = v
+            continue
         if ob.get("type") == "vehicle" or m.get("car"):
             v = car_entry(ob, m, plugin_name, ids, skins, pc)
             if v is None:
@@ -474,7 +560,7 @@ def generate(cfg, pdir, result_path, ini_dir):
         if resource:
             L.append(f"    MakeResource({q(ob['static'])}, {q(ob['name'])}, {q(ob['model'])}, {q(swap)}, "
                      f"{q(ob.get('template', ''))}, {'True' if b else 'False'}, {bargs});")
-        elif kind in ("furniture", "bed", "boat", "vehicle"):
+        elif kind in ("furniture", "bed", "boat", "vehicle", "helicopter"):
             mk = ob["model"].replace("/", "\\").lower()
             for x, y, z, h in seats.get(mk, []):
                 if kind == "bed" and mk in seats.get("_auto", []):
@@ -482,11 +568,11 @@ def generate(cfg, pdir, result_path, ini_dir):
                 L.append(f"    SeatAdd({round(x * 100)}, {round(y * 100)}, {round(z * 100)}, {round(h * 10000)});")
             # a boat (Fusion Vehicles) is a chair to the game: a copy of the vanilla single-seat chair
             # NpcChairAirplaneSit01, as its guide says, gettable from every side (marker type 3)
-            tmpl = ob.get("template", "") or ("NpcChairAirplaneSit01" if kind in ("boat", "vehicle") else "")
+            tmpl = ob.get("template", "") or ("NpcChairAirplaneSit01" if kind in ("boat", "vehicle", "helicopter") else "")
             L.append(f"    MakeFurniture({q(ob['static'])}, {q(ob['name'])}, {q(ob['model'])}, {q(swap)}, "
                      f"{q(tmpl)}, {'True' if b else 'False'}, {bargs}, "
-                     f"{2 if kind == 'bed' else 3 if kind in ('boat', 'vehicle') else 1});")
-            if kind in ("boat", "vehicle"):
+                     f"{2 if kind == 'bed' else 3 if kind in ('boat', 'vehicle', 'helicopter') else 1});")
+            if kind in ("boat", "vehicle", "helicopter"):
                 L.append(f"    SayID('FURN', {q(ob['static'])});")
                 ba = beam_args(ob)
                 if ba:

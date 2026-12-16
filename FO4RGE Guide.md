@@ -233,6 +233,20 @@ Settings:
 
 Not supported yet: motorbikes and bicycles (two wheels in a line lean into turns, which needs the model built round a lean node), tank tracks and turrets.
 
+### Helicopters
+
+Helicopters you fly with Fusion Vehicles' rotor flight, as its Ka-26 and vertibirds. Pick the type **helicopter**. FO4RGE sets up the model the way Fusion Vehicles asks:
+
+- **The rotors:** parts named *Rotor*, *Prop* or *Blade*. The flat one lying down is the main rotor, the one standing up the tail rotor. Each rotor goes in its own node (`RotorMain`, `RotorTail`) at its hub, and Fusion Vehicles spins them. Several parts can make up one rotor (separate blades, the hub).
+- **The body:** the origin on the ground under the middle of the body. The collision is one convex hull of the body, without the rotors.
+- **Where it stands:** four empty wheel nodes at the corners of its lowest parts (the skids or the wheels), for landing.
+- **The pilot:** sits on the part named *Seat*. If there are several, the pilot takes the front one and followers take the others. Put an empty named **Seat** on the cushion to choose yourself. A part named *Stick* or *Cyclic* goes in a node that tilts as you fly, with the pilot's hands on it.
+- **The catalog:** cruise and boost speeds, climb, sink and turn rates after the Ka-26, physics scaled to its weight, the vertibird's sounds and a headlight under the nose (or from a part named *Searchlight* or *Spotlight*). Your skins become paint jobs in Customize.
+
+Settings: **Front** (empty = away from the tail: parts named *Tail*, or the tail rotor), **Top speed** (its boost; empty = 160 km/h; it cruises at two thirds of it), **Mass** (empty = about 400 kg per metre of length), **Fuel** (coolant by default), **Followers** and the beam settings, as for boats.
+
+Models made for renders or other games often have hundreds of thousands of faces. **Face budget** (Model section) thins the big parts until the whole model fits, and keeps the small ones whole. Left empty, a model over 300,000 triangles is thinned to 200,000. Set 0 to keep every face.
+
 ## 8. Doors
 
 Set **Type** to `door` and choose how it opens in **Opens by**.

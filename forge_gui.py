@@ -46,7 +46,7 @@ class T:
 
 MENUS = ["Decorations", "Furniture", "Structures", "Power", "Defense", "Resources", "Crafting"]
 BLENDS = ["", "none", "standard", "additive", "multiplicative"]
-TYPES = ["static", "container", "furniture", "bed", "light", "switch", "door", "boat", "vehicle"]
+TYPES = ["static", "container", "furniture", "bed", "light", "switch", "door", "boat", "vehicle", "helicopter"]
 
 SECTIONS = [
     ("Mod", "Name, version and what the mod page says.", [
@@ -81,6 +81,10 @@ SECTIONS = [
           help='"auto" = made from the meshes below; or the name of a collision mesh in the blend; empty = none'),
         F("nif.collision_decimate", "Simplify auto collision", "float", width=10,
           help="1 = full detail, 0.3 = keep 30% of the faces"),
+        F("nif.face_budget", "Face budget", "int", width=10,
+          help="the most triangles the model may have in game; above it the big parts are thinned (small ones "
+               "are kept whole). Empty = 200000 for a model over 300000 (models made for renders or other "
+               "games), else all kept; 0 = keep every face"),
         F("nif.bob", "Bob", "bool", default=False,
           help="also make a copy of the mesh that rocks gently for ever, like a boat moored on the water: "
                "<mesh>_bob.nif (e.g. MyMod\\boat_bob.nif). Give that Mesh to the objects that should bob and "
@@ -293,35 +297,37 @@ SECTIONS = [
                    "Blender's Front view). Empty = found by itself: a boat's bow is away from a part named "
                    "Outboard, Motor or Engine; a vehicle's front is where parts named Front, Hood, Grille or "
                    "Headlight are (and Rear, Trunk, Exhaust aren't), else the side its steering wheel is on. "
-                   "The driver sits on an empty named Seat in your blend if there is one", types=["boat", "vehicle"]),
+                   "A helicopter's nose is away from its tail (parts named Tail, or the tail rotor). "
+                   "The driver sits on an empty named Seat in your blend if there is one", types=["boat", "vehicle", "helicopter"]),
             F("length", "Length (m)", width=6,
               help="vehicles: how long it is in game, in metres (a car is 4 to 5); empty = its size in your "
                    "blend if that's a believable vehicle, else 4.5", types=["vehicle"]),
             F("top_speed", "Top speed (km/h)", width=7,
               help="the fastest it goes, in km/h; empty = 50 for a boat (Fusion Vehicles' jet boat does 70, "
-                   "the fishing boat 30), 110 for a vehicle (the sedan does 125)", types=["boat", "vehicle"]),
+                   "the fishing boat 30), 110 for a vehicle (the sedan does 125), 160 for a helicopter (its boost; "
+                   "it cruises at two thirds of it; the vertibird boosts to 113, the Ka-26 to 140)", types=["boat", "vehicle", "helicopter"]),
             F("mass", "Mass (kg)", width=7,
               help="its weight in kilograms; empty = worked out from its size (a sedan is about 1800)",
-              types=["boat", "vehicle"]),
+              types=["boat", "vehicle", "helicopter"]),
             F("fuel", "Fuel", "choice", choices=["", "none", "coolant", "oil", "fusion_core"], width=9,
               help="what its engine burns (the player carries it); empty = coolant for a boat, fusion "
-                   "cores for a vehicle, as Fusion Vehicles' own; none = runs on nothing", types=["boat", "vehicle"]),
+                   "cores for a vehicle, as Fusion Vehicles' own; none = runs on nothing", types=["boat", "vehicle", "helicopter"]),
             F("followers", "Followers", width=4,
               help="how many followers (companions, Dogmeat) ride along; empty = boats: up to 4 standing on open "
                    "deck around the driver, vehicles: one beside the driver; 0 = none. Empties named "
                    "PassengerStand (on the deck) or Passenger (on a cushion) in Blender place them yourself",
-              types=["boat", "vehicle"]),
+              types=["boat", "vehicle", "helicopter"]),
             F("beam_reach", "Beam reach (m)", width=5,
               help="how far the headlight reaches, in metres; empty = the vanilla workshop spotlight's, about 15 m. "
                    "A longer reach also aims the beam further out, flatter. Try 40 to 60 for a boat",
-              types=["boat", "vehicle"]),
+              types=["boat", "vehicle", "helicopter"]),
             F("beam_angle", "Beam angle", width=4,
               help="how wide the headlight's cone is, in degrees; empty = vanilla, 70. Narrower (30 to 40) "
                    "looks like a searchlight",
-              types=["boat", "vehicle"]),
+              types=["boat", "vehicle", "helicopter"]),
             F("beam_brightness", "Beam brightness", width=4,
               help="how bright the headlight is, times the vanilla beam; empty = 1. Try 1.5 to 3 for a longer reach",
-              types=["boat", "vehicle"]),
+              types=["boat", "vehicle", "helicopter"]),
             F("hull_top", "Hull top (m)", width=6,
               help="boats: how high above the keel the hull's collision goes, in metres; empty = found by "
                    "itself, at the widest part of the hull (the gunwale or the tubes). Cabins, consoles and "
@@ -331,7 +337,8 @@ SECTIONS = [
              "bed = you and settlers can sleep in it; light = a lamp that lights up its surroundings; "
              "switch = a wall power switch: wire it between a generator and what it powers; "
              "door = opens and closes (swinging, sliding, lifting or a garage door); "
-             "boat = a boat you can drive; vehicle = a car or truck you can drive (both need Fusion Vehicles)"),
+             "boat = a boat you can drive; vehicle = a car or truck you can drive; helicopter = a helicopter you "
+             "can fly (all three need Fusion Vehicles)"),
     ]),
 ]
 
