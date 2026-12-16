@@ -552,7 +552,9 @@ elif BOATS:
             def _gy(G):
                 return (min(h[1][1] for h in G), max(h[2][1] for h in G))
             twin = None
-            if len(groups) >= 2:
+            # a gun on the middle (a nose turret) is the gun; side pods then stay as they are
+            _mid = any(abs(_gx(G)) < 0.08 * max(_ex, 1e-6) for G in groups)
+            if len(groups) >= 2 and not _mid:
                 # two guns mirrored either side, off the middle (pods on a plank or stub wings): both fire, fixed
                 # forward, as the real ones; a lone gun under the nose is a turret and aims
                 for i_, A in enumerate(groups):
@@ -1442,7 +1444,7 @@ if COL_NAME:
                     m_ = 0.05 * (_in["R"] - _in["L"])
                     cos = [c for c in cos if _in["L"] + m_ < (shift @ c).x < _in["R"] - m_] or cos
                     log(f"helicopter: collision stops inboard of the side {'guns' if HELI_GUN_SIDE else 'missile pods'} ({n0 - len(cos)} of {n0} points left out), "
-                        "so their rounds start outside it")
+                        "so what they fire starts outside it")
             if BOAT_ZCUT is not None:
                 cos = [c for c in cos if c.z <= BOAT_ZCUT + 1e-6] or cos
             if CAR_ZCUT is not None:      # the body above the axles: the tyres carry it, nothing low scrapes
