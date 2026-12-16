@@ -405,6 +405,38 @@ HELI_ROTORS = {}                              # object name -> "main" or "tail"
 HELI_GROUPS = {}                              # "main"/"tail" -> world-space centre of its parts
 HELI_SEATS = []                               # [verts (nif space), faces' (centre, normal)] per part named Seat
 HELI_GUN = set()                              # the gun's parts (object names)
+def _glass_why(sh, bgsm, tex, src_mat):
+    """why this shape is see-through glass, or None: its material set blends or has an Alpha under 1,
+    the textures step found its texture partly see-through, or the blend's material has a flat Alpha"""
+    name = os.path.splitext(bgsm.split("\\")[-1])[0].lower()
+    for st in cfg.get("materials", {}).get("set", []):
+        if str(st.get("name", "")).lower() == name:
+            b = st.get("bgsm", {}) or {}
+            if str(b.get("alpha_blend", "none")).lower() not in ("none", "false", ""):
+                return "its material blends"
+            try:
+                if float(b.get("alpha", 1)) < 1:
+                    return "its material's Alpha is under 1"
+            except (TypeError, ValueError):
+                pass
+    try:
+        import json
+        with open(os.path.join(PDIR, cfg.get("textures", {}).get("source", ""), "forge_alpha.json")) as f:
+            kinds = json.load(f)
+        soft = kinds.get((tex or "").split("\\")[-1]) == "soft" or kinds.get(name) == "soft"
+    except (OSError, ValueError):
+        soft = False
+    nt = src_mat.node_tree if src_mat is not None else None
+    pb = next((nd for nd in (nt.nodes if nt else []) if nd.type == "BSDF_PRINCIPLED"), None)
+    if soft and pb is not None and pb.inputs["Alpha"].is_linked and \
+            (getattr(src_mat, "surface_render_method", "") == "BLENDED" or getattr(src_mat, "blend_method", "") == "BLEND"):
+        # only when the model itself blends it: a game texture often keeps other data in its alpha
+        return "its texture is partly see-through and the model blends it"
+    if pb is not None and not pb.inputs["Alpha"].is_linked and pb.inputs["Alpha"].default_value < 0.95:
+        return f"the blend's material is see-through ({max(0.27, pb.inputs['Alpha'].default_value):.0%} opaque in game)"
+    return None
+
+
 HELI_GLASS = []                               # the canopy's glass vertices (nif space)
 _ROTOR_RE = re.compile(r"rotor|prop|blade", re.I)
 _GUN_RE = re.compile(r"(^|[^a-z])(gun|cannon|turret|barrel|minigun|gatling)", re.I)
@@ -1066,9 +1098,17 @@ for sh in SHAPES:
         m["BSShaderTextureSet_Diffuse"] = tex + "_d.dds"
         m["BSShaderTextureSet_Normal"] = tex + "_n.dds"
         m["BSShaderTextureSet_Specular"] = tex + "_s.dds"
+    glass = None if "alpha_flags" in sh or sh.get("game_material") else _glass_why(sh, bgsm, tex, src_mat)
     if "alpha_flags" in sh:
         m["NiAlphaProperty_flags"] = int(sh["alpha_flags"])
         m["NiAlphaProperty_threshold"] = int(sh.get("alpha_threshold", 128))
+    elif glass:
+        # see-through glass: the nif needs its own alpha property (blended, as vanilla glass: 4845),
+        # or the game draws the blended material as nothing at all
+        m["NiAlphaProperty_flags"] = 4845
+        m["NiAlphaProperty_threshold"] = 0
+        sh["alpha_flags"] = 4845; sh["alpha_threshold"] = 0
+        log(f"{o.name}: glass ({glass}): blended alpha in the nif, as vanilla glass")
     elif "NiAlphaProperty_flags" in m and not sh.get("game_material"):
         del m["NiAlphaProperty_flags"]
     if have_pyn:
@@ -2804,6 +2844,36 @@ except RuntimeError as e:
 if not os.path.isfile(OUT) or os.path.getsize(OUT) == 0:
     sys.exit(f"[nif] !! export failed ({res}): no nif was written; see the messages above")
 
+
+def write_alpha(path):
+    """PyNifly writes a shape's alpha property only from its own shader nodes, never from the
+    material's NiAlphaProperty settings: write it into the nif here, for the glass and any shape
+    with alpha_flags. Without it the game draws a blended material as nothing at all"""
+    todo = {n: (int(af), int(same.get(n, (0, 0, 128))[2])) for n, (_b, af) in wanted.items() if af}
+    if not todo:
+        return
+    try:
+        from io_scene_nifly.pyn.pynifly import NifFile
+    except ImportError:
+        from pyn.pynifly import NifFile
+    nif = NifFile(path)
+    done = 0
+    for shape in nif.shapes:
+        if shape.name in todo:
+            flags, thr = todo[shape.name]
+            shape.has_alpha_property = True
+            shape.alpha_property.properties.flags = flags
+            shape.alpha_property.properties.threshold = thr
+            shape.save_alpha_property()
+            done += 1
+    nif.save()
+    log(f"alpha property written on {done} shape(s) ({', '.join(sorted(todo))[:200]})")
+    if done < len(todo):
+        log(f"!! warning: {len(todo) - done} shape(s) with alpha not found in the nif")
+
+
+write_alpha(OUT)
+
 # ------------------------------------------------------------------ the bobbing copy
 if os.path.isfile(OUT_BOB):
     os.remove(OUT_BOB)                     # stale, or Bob was turned off
@@ -2862,6 +2932,7 @@ if BOB:
         sys.exit(f"[nif] !! export of the bobbing copy failed: {e}")
     if not os.path.isfile(OUT_BOB) or os.path.getsize(OUT_BOB) == 0:
         sys.exit("[nif] !! export of the bobbing copy failed: no nif was written")
+    write_alpha(OUT_BOB)
     log(f"bob: {BOB_OUTPUT} rises and falls {h_m * 100:.0f} cm, rolls {tilt:g} deg and pitches "
         f"{tilt * 2 / 3:.1f} deg, about every {per:g} s; give it to the objects that should bob "
         "(Mesh), the others keep the still one")
