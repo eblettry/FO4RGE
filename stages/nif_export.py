@@ -1504,6 +1504,17 @@ if furn and pts:
                    "_auto": [mkey] if not seat_objs else []}, f)
 elif furn:
     fail("furniture: nothing to put seats on")
+def _seat_lower():
+    """Seat lower (cm) -> game units; empty: helicopters 13 cm (tight cockpits), others 0"""
+    v = BOATS[0].get("seat_lower", "") if BOATS else ""
+    try:
+        cm = float(v) if str(v).strip() != "" else (13.0 if HELI else 0.0)
+    except ValueError:
+        cm = 13.0 if HELI else 0.0
+    return cm / 100 * 70
+
+
+SEAT_LOWER = _seat_lower()
 SIT_DROP = 30.0     # a seated character's seat is this far above the chair marker (vanilla chairs, the vehicles' seats)
 SHOULDER_UP = 42.0  # a seated character's shoulders above the cushion, game units
 SHOULDER_HALF = 12.0
@@ -1797,12 +1808,15 @@ if BOATS and pts:
             pil = f0
             fol = (round(f0[0] + 45, 1), f0[1], f0[2], "beside you")
             how = "a follower on your right"
-        seat = (pil[0], pil[1], pil[2] - SIT_DROP)
+        seat = (pil[0], pil[1], pil[2] - SIT_DROP - SEAT_LOWER)
         log(f"helicopter: seats {how}. Pilot: {pil[3]} (cushion {pil[2]:.1f}), marker {seat[0]:.1f}, {seat[1]:.1f}, "
             f"{seat[2]:.1f}; follower: {fol[3]} at {fol[0]:.1f}, {fol[1]:.1f}. Empties named Seat and Passenger "
             "on the cushions place them yourself")
-        HELI_SEATS[:] = [dict(name=fol[3], at=(fol[0], fol[1], fol[2] - SIT_DROP))] + \
-            [dict(name=c[3], at=(c[0], c[1], c[2] - SIT_DROP)) for c in _cs[1:] if c not in (pil, fol)]
+        HELI_SEATS[:] = [dict(name=fol[3], at=(fol[0], fol[1], fol[2] - SIT_DROP - SEAT_LOWER))] + \
+            [dict(name=c[3], at=(c[0], c[1], c[2] - SIT_DROP - SEAT_LOWER)) for c in _cs[1:] if c not in (pil, fol)]
+        if SEAT_LOWER:
+            log(f"helicopter: everyone sits {SEAT_LOWER / 70 * 100:.0f} cm lower than the cushion says "
+                "(Seat lower; a tight cockpit, so heads clear the canopy)")
     elif HELI:
         seat = (0.0, round(0.3 * half_length, 1), round(lo[2] + 0.3 * (hi[2] - lo[2]), 1))
         log(f"helicopter: no part named Seat: the pilot sits at {seat[0]:.1f}, {seat[1]:.1f}, {seat[2]:.1f}; add "
