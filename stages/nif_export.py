@@ -1948,11 +1948,24 @@ if BOATS and pts:
                 log(f"helicopter: flight stick {bp['src']} is at another seat ({far / 70:.1f} m from the pilot's): it stays "
                     "put and the pilot's hands stay where the sitting animation puts them. Name the pilot's stick Stick")
                 continue
+            dx = bp["pivot"][0] - seat[0]
+            if abs(dx) > 12:
+                # a side stick (beside the pilot, not between the knees): the hand on its side holds it and
+                # the other rests as far out on the other side, on the collective; both hands on a stick
+                # off to one side would twist the pilot out of the cockpit
+                top = [0.0, 0.0, round(h * 0.85, 1)]
+                rest = [round(-2 * dx, 1), -6.0, round(h * 0.45, 1)]
+                lh, rh = (rest, top) if dx > 0 else (top, rest)
+                how = (f"a side stick {abs(dx) / 70:.2f} m to the pilot's {'right' if dx > 0 else 'left'}: "
+                       f"the {'right' if dx > 0 else 'left'} hand on it, the other on the collective")
+            else:
+                lh, rh = [0.0, 0.0, round(h * 0.6, 1)], [0.0, 0.0, round(h * 0.92, 1)]
+                how = "the pilot's hands on it"
             stick = dict(node="Stick", axis=[0.0, 1.0, 0.0], turn_deg=10.0, pitch_deg=10.0,
-                         left_hand=[0.0, 0.0, round(h * 0.6, 1)], right_hand=[0.0, 0.0, round(h * 0.92, 1)],
+                         left_hand=lh, right_hand=rh,
                          left_grip=[0.0, 0.0, -1.0], right_grip=[0.0, 0.0, -1.0], grip_radius=1.5)
             log(f"helicopter: flight stick {bp['src']} tilts in node Stick at {', '.join(f'{c:.1f}' for c in bp['pivot'])} "
-                f"({bp['how']}), {h / 70:.2f} m tall; the pilot's hands on it")
+                f"({bp['how']}), {h / 70:.2f} m tall; {how}")
     gun = None
     gp = BOAT_PARTS.get(205) or BOAT_PARTS.get(204)
     if HELI and gp:
