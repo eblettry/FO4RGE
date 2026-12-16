@@ -318,9 +318,15 @@ SECTIONS = [
                    "deck around the driver, vehicles: one beside the driver; 0 = none. Empties named "
                    "PassengerStand (on the deck) or Passenger (on a cushion) in Blender place them yourself",
               types=["boat", "vehicle", "helicopter"]),
-            F("seat_lower", "Seat lower (cm)", width=4,
-              help="moves the driver and riders down (or up, negative) from where FO4RGE seats them, in cm; "
-                   "empty = helicopters 13 (a tight cockpit: the head clears the canopy), others 0",
+            F("seat_up", "Seat up (cm)", width=4,
+              help="Seat adjust: moves the driver up, in cm (negative = down); a helicopter's riders move with them. "
+                   "Empty = helicopters -13 (a tight cockpit: heads clear the canopy), others 0",
+              types=["boat", "vehicle", "helicopter"]),
+            F("seat_right", "Seat right (cm)", width=4,
+              help="Seat adjust: moves the driver right, in cm (negative = left)",
+              types=["boat", "vehicle", "helicopter"]),
+            F("seat_forward", "Seat forward (cm)", width=4,
+              help="Seat adjust: moves the driver forward, in cm (negative = back)",
               types=["boat", "vehicle", "helicopter"]),
             F("weapon", "Weapon", "choice", choices=["", "unlimited", "none"], width=9,
               help="helicopters: the gun on the model (parts named Gun, Cannon or Turret; Barrel parts spin while it "

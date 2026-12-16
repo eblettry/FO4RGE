@@ -437,6 +437,8 @@ def _glass_why(sh, bgsm, tex, src_mat):
     return None
 
 
+GLASS_SHAPES = set()                           # shapes exported as effect-shader glass (.bgem)
+GLASS_MATS = {}                                # their .bgsm material -> the .bgem the nif names
 HELI_GLASS = []                               # the canopy's glass vertices (nif space)
 _ROTOR_RE = re.compile(r"rotor|prop|blade", re.I)
 _GUN_RE = re.compile(r"(^|[^a-z])(gun|cannon|turret|barrel|minigun|gatling)", re.I)
@@ -1103,12 +1105,18 @@ for sh in SHAPES:
         m["NiAlphaProperty_flags"] = int(sh["alpha_flags"])
         m["NiAlphaProperty_threshold"] = int(sh.get("alpha_threshold", 128))
     elif glass:
-        # see-through glass: the nif needs its own alpha property (blended, as vanilla glass: 4845),
-        # or the game draws the blended material as nothing at all
-        m["NiAlphaProperty_flags"] = 4845
-        m["NiAlphaProperty_threshold"] = 0
-        sh["alpha_flags"] = 4845; sh["alpha_threshold"] = 0
-        log(f"{o.name}: glass ({glass}): blended alpha in the nif, as vanilla glass")
+        # see-through glass, as the vanilla vertibird's canopy: an effect shader (BSEffectShaderProperty)
+        # with a .bgem material and a blended alpha property (4333). The game won't blend a lit
+        # (.bgsm) material: such glass draws as nothing at all
+        m["BS_Shader_Block_Name"] = "BSEffectShaderProperty"
+        GLASS_MATS[bgsm.lower()] = os.path.splitext(bgsm)[0] + ".bgem"
+        bgsm = os.path.splitext(bgsm)[0] + ".bgem"
+        m["BSLSP_Shader_Name"] = bgsm
+        m["NiAlphaProperty_flags"] = 4333
+        m["NiAlphaProperty_threshold"] = 128
+        sh["alpha_flags"] = 4333; sh["alpha_threshold"] = 128
+        GLASS_SHAPES.add(o.name)
+        log(f"{o.name}: glass ({glass}): an effect shader with {bgsm.split(chr(92))[-1]}, as the vanilla vertibird's canopy")
     elif "NiAlphaProperty_flags" in m and not sh.get("game_material"):
         del m["NiAlphaProperty_flags"]
     if have_pyn:
@@ -1504,17 +1512,22 @@ if furn and pts:
                    "_auto": [mkey] if not seat_objs else []}, f)
 elif furn:
     fail("furniture: nothing to put seats on")
-def _seat_lower():
-    """Seat lower (cm) -> game units; empty: helicopters 13 cm (tight cockpits), others 0"""
-    v = BOATS[0].get("seat_lower", "") if BOATS else ""
-    try:
-        cm = float(v) if str(v).strip() != "" else (13.0 if HELI else 0.0)
-    except ValueError:
-        cm = 13.0 if HELI else 0.0
-    return cm / 100 * 70
+def _seat_adjust():
+    """Seat adjust (cm): up, right, forward (negative = down, left, back) -> game units.
+    Empty up: helicopters -13 cm (tight cockpits: the head clears the canopy), others 0"""
+    b = BOATS[0] if BOATS else {}
+
+    def cm(key, default):
+        v = b.get(key, "")
+        try:
+            return float(v) if str(v).strip() != "" else default
+        except ValueError:
+            return default
+    up_default = -float(b["seat_lower"]) if str(b.get("seat_lower", "")).strip() not in ("",) else (-13.0 if HELI else 0.0)
+    return tuple(cm(k, d) / 100 * 70 for k, d in (("seat_right", 0.0), ("seat_forward", 0.0), ("seat_up", up_default)))
 
 
-SEAT_LOWER = _seat_lower()
+SEAT_ADJ = _seat_adjust()
 SIT_DROP = 30.0     # a seated character's seat is this far above the chair marker (vanilla chairs, the vehicles' seats)
 SHOULDER_UP = 42.0  # a seated character's shoulders above the cushion, game units
 SHOULDER_HALF = 12.0
@@ -1808,15 +1821,12 @@ if BOATS and pts:
             pil = f0
             fol = (round(f0[0] + 45, 1), f0[1], f0[2], "beside you")
             how = "a follower on your right"
-        seat = (pil[0], pil[1], pil[2] - SIT_DROP - SEAT_LOWER)
+        seat = (pil[0], pil[1], pil[2] - SIT_DROP)
         log(f"helicopter: seats {how}. Pilot: {pil[3]} (cushion {pil[2]:.1f}), marker {seat[0]:.1f}, {seat[1]:.1f}, "
             f"{seat[2]:.1f}; follower: {fol[3]} at {fol[0]:.1f}, {fol[1]:.1f}. Empties named Seat and Passenger "
             "on the cushions place them yourself")
-        HELI_SEATS[:] = [dict(name=fol[3], at=(fol[0], fol[1], fol[2] - SIT_DROP - SEAT_LOWER))] + \
-            [dict(name=c[3], at=(c[0], c[1], c[2] - SIT_DROP - SEAT_LOWER)) for c in _cs[1:] if c not in (pil, fol)]
-        if SEAT_LOWER:
-            log(f"helicopter: everyone sits {SEAT_LOWER / 70 * 100:.0f} cm lower than the cushion says "
-                "(Seat lower; a tight cockpit, so heads clear the canopy)")
+        HELI_SEATS[:] = [dict(name=fol[3], at=(fol[0], fol[1], fol[2] - SIT_DROP))] + \
+            [dict(name=c[3], at=(c[0], c[1], c[2] - SIT_DROP)) for c in _cs[1:] if c not in (pil, fol)]
     elif HELI:
         seat = (0.0, round(0.3 * half_length, 1), round(lo[2] + 0.3 * (hi[2] - lo[2]), 1))
         log(f"helicopter: no part named Seat: the pilot sits at {seat[0]:.1f}, {seat[1]:.1f}, {seat[2]:.1f}; add "
@@ -1824,6 +1834,16 @@ if BOATS and pts:
         HELI_SEATS[:] = [dict(name="beside you", at=(seat[0] + 45, seat[1], seat[2]))]
     else:
         seat = _find_boat_seat(half_length, hull_top)
+    if any(SEAT_ADJ):
+        # Seat adjust: the driver moved up/down, left/right, forward/back; riders up/down with them
+        seat = tuple(round(a + d, 1) for a, d in zip(seat, SEAT_ADJ))
+        for h_ in HELI_SEATS:
+            h_["at"] = (h_["at"][0], h_["at"][1], h_["at"][2] + SEAT_ADJ[2])
+        _words = [f"{abs(v) / 70 * 100:.0f} cm {(pos if v > 0 else neg)}" for v, pos, neg in
+                  zip((SEAT_ADJ[2], SEAT_ADJ[0], SEAT_ADJ[1]), ("up", "right", "forward"), ("down", "left", "back")) if v]
+        log(f"{VK}: seat moved {', '.join(_words)} (Seat adjust"
+            + ("; a helicopter's tight cockpit: 13 cm down, so heads clear the canopy" if HELI and
+               str((BOATS[0] if BOATS else {}).get("seat_up", "")).strip() == "" else "") + ")")
     markers = [(seat[0], seat[1], seat[2], 0.0)]          # facing the bow
     bdir = os.path.join(BUILD, "_work")
     os.makedirs(bdir, exist_ok=True)
@@ -2889,6 +2909,10 @@ def write_alpha(path):
 
 
 write_alpha(OUT)
+# the glass materials, for the Materials step (writes their .bgem) and Package (packs them)
+os.makedirs(os.path.join(BUILD, "_work"), exist_ok=True)
+with open(os.path.join(BUILD, "_work", "forge_glass.json"), "w") as _f:
+    json.dump(GLASS_MATS, _f, indent=1)
 
 # ------------------------------------------------------------------ the bobbing copy
 if os.path.isfile(OUT_BOB):

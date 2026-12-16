@@ -10,7 +10,7 @@ and checked, and missing .dds files are reported.
 """
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from forgelib import bgsm
+from forgelib import bgsm, bgem
 
 # project-file key -> BGSM field (for the [materials.set.bgsm] table)
 EASY = {"alpha": "Alpha", "alpha_blend": "AlphaBlendMode", "alpha_test": "AlphaTest",
@@ -59,6 +59,13 @@ def run(cfg, pdir, tools):
                 v = 0
             glow_power[key(sh["material"])] = max(glow_power.get(key(sh["material"]), 0), v)
     glow_rgb = [1.0, 1.0, 1.0]
+    # glass the Model step made an effect shader (forge_glass.json): it gets a .bgem as well
+    try:
+        import json
+        with open(os.path.join(cfg["_build"], "_work", "forge_glass.json")) as f:
+            glass_keys = {key(k) for k in json.load(f)}
+    except (OSError, ValueError):
+        glass_keys = set()
     # see-through kind of each texture, from the blend's textures (forge_alpha.json): glass is
     # blended; only a cut-out (leaves, fences) uses the alpha test the new-project wizard sets
     try:
@@ -279,6 +286,24 @@ def run(cfg, pdir, tools):
                 if not tex_exists(back[k]):
                     problems.append(f"{fname}: texture not found: Textures\\{back[k]}")
             written.append(out)
+            if key(os.path.join(folder, name)) in glass_keys:
+                g = bgem.defaults()
+                g["BaseTexture"] = back["DiffuseTexture"]
+                g["NormalTexture"] = back["NormalTexture"]
+                g["Alpha"] = back["Alpha"]
+                g["TwoSided"] = True
+                g["NonOccluder"] = True
+                # a faint reflection of the sky, as the vanilla glass (shinyglass is in Fallout4 - Textures)
+                g["EnvironmentMapping"] = True
+                g["EnvmapTexture"] = "shared\\cubemaps\\shinyglass_e.dds"
+                g["EnvironmentMappingMaskScale"] = 0.6
+                g["LightingInfluence"] = 0.75
+                gout = out[:-5] + ".bgem"
+                bgem.save(gout, g)
+                bgem.load(gout)                        # verify
+                written.append(gout)
+                print(f"[materials] {os.path.join(folder, fname[:-5] + '.bgem'):28s} glass (effect shader)    "
+                      f"        d={g['BaseTexture']}  alpha {g['Alpha']:.2f}", flush=True)
             extra = f"  alpha {back['AlphaBlendMode']} {back['Alpha']:.2f}" if back["AlphaBlendMode"] not in ("none", "unknown") else ""
             print(f"[materials] {os.path.join(folder, fname):28s} {origin:28s} shadows "
                   f"{'on ' if back['CastShadows'] else 'off'} d={back['DiffuseTexture']}{extra}", flush=True)

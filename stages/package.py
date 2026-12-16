@@ -16,7 +16,7 @@ as is), plus a text file with the requirements for your mod page.
 import os, re, sys, zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from forgelib import bgsm
+from forgelib import bgsm, bgem
 
 KNOWN_TOP = {"meshes", "materials", "textures", "f4se", "sound", "scripts", "interface",
              "strings", "vis", "lodsettings", "music", "video", "programs", "tools"}
@@ -101,10 +101,18 @@ def collect(cfg, pdir, tools, own_plugin=True):
     if game:
         print(f"[package] note: {len(game)} material(s) are the game mesh's own and aren't packed; anything "
               "outside the base game and its DLC needs the mod they come from installed", flush=True)
+    try:                                     # glass: the nif names its .bgem (effect shader)
+        import json
+        with open(os.path.join(cfg["_build"], "_work", "forge_glass.json")) as f:
+            glass = {re.sub(r"^materials\\", "", k.lower()) for k in json.load(f)}
+    except (OSError, ValueError):
+        glass = set()
     for sh in cfg.get("nif", {}).get("shapes", []):
         if sh.get("game_material"):          # a game mesh's own material: the game's, or its mod's
             continue
         mats.add(path("Materials", sh["material"]))
+        if re.sub(r"^materials\\", "", path(sh["material"]).lower()) in glass:
+            mats.add(path("Materials", re.sub(r"\.bgsm$", "", sh["material"], flags=re.I) + ".bgem"))
         if sh.get("glow"):   # nif_export points glowing shapes at <material>_glow.bgsm
             mats.add(path("Materials", re.sub(r"\.bgsm$", "", sh["material"], flags=re.I) + "_glow.bgsm"))
     mc = cfg.get("materials", {})
@@ -120,10 +128,11 @@ def collect(cfg, pdir, tools, own_plugin=True):
     if tdir:
         own_tex_dirs.add(key("Textures", tdir))
     for k in sorted(m.lower() for m in mats if m.lower() in files):     # only materials in use
-        if not k.endswith(".bgsm"):
+        if not k.endswith((".bgsm", ".bgem")):
             continue
         try:
-            m = bgsm.load(files[k])
+            m = bgsm.load(files[k]) if k.endswith(".bgsm") else \
+                {("DiffuseTexture" if a == "BaseTexture" else a): b for a, b in bgem.load(files[k]).items()}
         except Exception as e:
             problems.append(f"can't read Data\\{k}: {e}")
             continue
