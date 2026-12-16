@@ -1723,6 +1723,25 @@ def _find_car_seat(half_beam, half_length):
     return seat
 
 
+def _volume_centre(o):
+    """the centre of a closed mesh's volume (the collision hull's), in its object's space; None if none"""
+    if o is None or o.type != "MESH" or not o.data.polygons:
+        return None
+    me = o.data
+    vol, c = 0.0, [0.0, 0.0, 0.0]
+    for poly in me.polygons:
+        vs = [me.vertices[i].co for i in poly.vertices]
+        for i in range(1, len(vs) - 1):
+            a, b, d = vs[0], vs[i], vs[i + 1]
+            v6 = a.dot(b.cross(d))                 # six times the tetrahedron's (origin, a, b, d) volume
+            vol += v6
+            for k in range(3):
+                c[k] += v6 * (a[k] + b[k] + d[k])
+    if abs(vol) < 1e-6:
+        return None
+    return tuple(ck / (4.0 * vol) for ck in c)
+
+
 boat_objs = []
 if BOATS and pts:
     bob = BOATS[0]
@@ -1862,6 +1881,24 @@ if BOATS and pts:
         if _wx < 0.15 * half_beam:               # one skid or a single row of wheels: steady it
             _wx = 0.5 * half_beam
         _wr = 14.0                                 # 0.2 m
+        _yf = _wy1 - 0.1 * (_wy1 - _wy0)
+        _yr = _wy0 + 0.1 * (_wy1 - _wy0)
+        # it must stand with its weight between the front and back wheel nodes, or it tips over once it
+        # lands (it stands flat when placed: the physics only take over after a flight). The weight's
+        # centre is the middle of the collision's volume, which a long tail boom pulls back behind the skids
+        _cm = _volume_centre(objs.get(COL_NAME))
+        if _cm is not None:
+            _gap = max(30.0, 0.25 * (_yf - _yr))
+            _why = ""
+            if _cm[1] - _gap < _yr:
+                _yr = _cm[1] - _gap
+                _why = "back"
+            if _cm[1] + _gap > _yf:
+                _yf = _cm[1] + _gap
+                _why = (_why + " and " if _why else "") + "front"
+            if _why:
+                log(f"helicopter: its weight's centre (y {_cm[1]:.1f}) is past the skids, so the {_why} wheel "
+                    f"nodes go further out (y {_yf:.1f} and {_yr:.1f}): it lands flat instead of tipping")
         for nm, sx, sy in (("WheelFL", -1, 1), ("WheelFR", 1, 1), ("WheelRL", -1, -1), ("WheelRR", 1, -1)):
             o = objs.get(nm)
             if o is not None:
@@ -1869,7 +1906,7 @@ if BOATS and pts:
             e = objs.new(nm, None)
             bpy.context.scene.collection.objects.link(e)
             e.parent = root
-            yy = _wy1 - 0.1 * (_wy1 - _wy0) if sy > 0 else _wy0 + 0.1 * (_wy1 - _wy0)
+            yy = _yf if sy > 0 else _yr
             e.location = (round(sx * 0.9 * _wx, 1), round(yy, 1), round(_bz0 + _wr, 1))
             boat_objs.append(e)
             heli_wheels.append(dict(node=nm, axle=0 if sy > 0 else 1, handbrake=sy < 0,
