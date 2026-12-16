@@ -405,6 +405,7 @@ HELI_ROTORS = {}                              # object name -> "main" or "tail"
 HELI_GROUPS = {}                              # "main"/"tail" -> world-space centre of its parts
 HELI_SEATS = []                               # [verts (nif space), faces' (centre, normal)] per part named Seat
 HELI_GUN = set()                              # the gun's parts (object names)
+HELI_GUN_SIDE = {}                            # twin fixed guns (pods on either side): part name -> "R" or "L"
 def _glass_why(sh, bgsm, tex, src_mat):
     """why this shape is see-through glass, or None: its material set blends or has an Alpha under 1,
     the textures step found its texture partly see-through, or the blend's material has a flat Alpha"""
@@ -543,7 +544,34 @@ elif BOATS:
                 for G in hit_:
                     groups.remove(G)
                 groups.append(sum(hit_, []) + [g])
-            if groups:
+            def _gx(G):
+                return (min(h[1][0] for h in G) + max(h[2][0] for h in G)) / 2
+            def _gy(G):
+                return (min(h[1][1] for h in G), max(h[2][1] for h in G))
+            twin = None
+            if len(groups) >= 2:
+                # two guns mirrored either side, off the middle (pods on a plank or stub wings): both fire, fixed
+                # forward, as the real ones; a lone gun under the nose is a turret and aims
+                for i_, A in enumerate(groups):
+                    for B in groups[i_ + 1:]:
+                        ya, yb = _gy(A), _gy(B)
+                        span = max(_ex, 1e-6)
+                        if _gx(A) * _gx(B) < 0 and abs(abs(_gx(A)) - abs(_gx(B))) < 0.1 * span \
+                                and min(abs(_gx(A)), abs(_gx(B))) > 0.08 * span \
+                                and min(ya[1], yb[1]) - max(ya[0], yb[0]) > 0.5 * min(ya[1] - ya[0], yb[1] - yb[0]):
+                            twin = (A, B)
+                            break
+                    if twin:
+                        break
+            if twin:
+                for G in twin:
+                    sd = "R" if _gx(G) > 0 else "L"
+                    for h in G:
+                        HELI_GUN.add(h[0])
+                        HELI_GUN_SIDE[h[0]] = sd
+                log(f"helicopter: two guns, one each side ({', '.join(sorted(HELI_GUN))[:120]}): both fire, in turn, "
+                    "fixed facing forward, as guns on pods or stub wings are")
+            elif groups:
                 best = max(groups, key=lambda G: max(h[2][1] for h in G))
                 HELI_GUN.update(h[0] for h in best)
                 log(f"helicopter: the gun is {', '.join(sorted(HELI_GUN))[:120]} (the gun parts nearest the nose)"
@@ -922,6 +950,20 @@ def _boat_part(o, src_name=None):
             ws = [shift @ (o.matrix_world @ v.co) for v in o.data.vertices]
             if ws:
                 barrel = bool(re.search(r"barrel|gatling", sn, re.I))
+                if sn in HELI_GUN_SIDE:                # twin fixed guns: only the barrels move
+                    if not barrel:
+                        return
+                    pid = 206 if HELI_GUN_SIDE[sn] == "R" else 207
+                    o["forge_moving"] = pid
+                    bp = BOAT_PARTS.setdefault(pid, dict(kind="barrel", side=HELI_GUN_SIDE[sn], src=[], lo=None, hi=None))
+                    if sn not in bp["src"]:
+                        bp["src"].append(sn)
+                    lo_ = [min(w[i] for w in ws) for i in range(3)]
+                    hi_ = [max(w[i] for w in ws) for i in range(3)]
+                    bp["lo"] = lo_ if bp["lo"] is None else [min(a_, b_) for a_, b_ in zip(bp["lo"], lo_)]
+                    bp["hi"] = hi_ if bp["hi"] is None else [max(a_, b_) for a_, b_ in zip(bp["hi"], hi_)]
+                    bp["pivot"] = tuple((a_ + b_) / 2 for a_, b_ in zip(bp["lo"], bp["hi"]))
+                    return
                 pid = 204 if barrel else 205
                 o["forge_moving"] = pid
                 bp = BOAT_PARTS.setdefault(pid, dict(kind="barrel" if barrel else "gun", src=[], lo=None, hi=None))
@@ -2083,7 +2125,35 @@ if BOATS and pts:
                 f"({bp['how']}), {h / 70:.2f} m tall; {how}")
     gun = None
     gp = BOAT_PARTS.get(205) or BOAT_PARTS.get(204)
-    if HELI and gp:
+    if HELI and HELI_GUN_SIDE:
+        # twin fixed guns: each side's barrels spin in their own node; the muzzles, fixed to the body at the
+        # barrels' tips, fire in turn toward where you look, within a few degrees of straight ahead
+        mzs = []
+        for pid, sd in ((206, "R"), (207, "L")):
+            bb = BOAT_PARTS.get(pid)
+            sp_piv = tuple((bb["lo"][i] + bb["hi"][i]) / 2 for i in range(3)) if bb else None
+            spin = _part_node(f"GunSpin{sd}", pid, sp_piv)[0] if bb else None
+            src = [n for n, v in HELI_GUN_SIDE.items() if v == sd]
+            if bb is None:                         # no Barrel part: the muzzle at the gun's front
+                ws = [shift @ (objs[n].matrix_world @ v.co) for n in src if objs.get(n) for v in objs[n].data.vertices]
+                if not ws:
+                    continue
+                bb = dict(lo=[min(w[i] for w in ws) for i in range(3)], hi=[max(w[i] for w in ws) for i in range(3)])
+            tip = ((bb["lo"][0] + bb["hi"][0]) / 2, bb["hi"][1] + 3, (bb["lo"][2] + bb["hi"][2]) / 2)
+            old = objs.get(f"GunMuzzle{sd}")
+            if old is not None:
+                objs.remove(old)
+            mz = objs.new(f"GunMuzzle{sd}", None)
+            bpy.context.scene.collection.objects.link(mz)
+            mz.parent = root
+            mz.location = tip
+            boat_objs.append(mz)
+            mzs.append(dict(node=f"GunMuzzle{sd}", **({"spins": f"GunSpin{sd}"} if spin is not None else {})))
+            log(f"helicopter: {'right' if sd == 'R' else 'left'} gun fires from GunMuzzle{sd} at "
+                f"{', '.join(f'{c:.1f}' for c in tip)}" + (f"; its barrels spin in GunSpin{sd}" if spin is not None else ""))
+        if mzs:
+            gun = dict(muzzles=mzs, fixed=True, src=sorted(HELI_GUN_SIDE))
+    elif HELI and gp:
         # the gun: GunAim at the turret's middle turns to the aim; GunSpin (the barrels) under it at their axis;
         # GunMuzzle at the barrels' tip, where the shots come from
         aim_piv = tuple(gp["pivot"])
@@ -2272,8 +2342,20 @@ if BOATS and pts:
             d_ = (shift @ o.matrix_world).to_3x3() @ Vector((0.0, 1.0, 0.0))
             deg = round(math.degrees(math.atan2(d_.x, d_.y))) if d_.xy.length > 1e-6 else 0
             face = {} if abs(deg) <= 10 else {"faces_back": True} if abs(deg) >= 170 else {"facing_deg": deg}
+            # child empties: Feet (where a sitter's soles go: legs over the side), Dog (where Dogmeat sits
+            # when he takes this place)
+            extra = {}
+            for ch in o.children:
+                cp = (shift @ ch.matrix_world).translation
+                if re.match(r"^feet", ch.name, re.I) and not stand:
+                    a_ = math.radians(deg)
+                    lx, ly = -math.cos(a_), math.sin(a_)          # their left: the look (sin, cos) turned left
+                    extra["footrest"] = {"left": [round(cp.x + 9 * lx, 1), round(cp.y + 9 * ly, 1), round(cp.z, 1)],
+                                         "right": [round(cp.x - 9 * lx, 1), round(cp.y - 9 * ly, 1), round(cp.z, 1)]}
+                elif re.match(r"^dog", ch.name, re.I):
+                    extra["dog"] = [round(cp.x, 1), round(cp.y, 1), round(cp.z, 1)]
             places.append({"offset": [round((pp.x - seat[0]) * k_, 3), round((pp.y - seat[1]) * k_, 3),
-                                      round((z - seat[2]) * k_, 3)], **({"stand": True} if stand else {}), **face})
+                                      round((z - seat[2]) * k_, 3)], **({"stand": True} if stand else {}), **face, **extra})
         info.pop("passenger", None)
         info["followers"] = places[:fol_n] if fol_n else places
         log(f"{VK}: followers ride at your {len(info['followers'])} Passenger empt{'y' if len(info['followers']) == 1 else 'ies'}"

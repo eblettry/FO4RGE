@@ -289,18 +289,24 @@ def heli_entry(ob, m, plugin_name, ids, skins, pc):
     if m.get("gun") and wpn != "none":
         # the vertibird's minigun, from the model's gun: it aims with the camera (GunAim), its barrels spin
         # while it fires (GunSpin)
-        mz = {"node": m["gun"]["muzzle"], "aims": m["gun"]["aims"]}
-        if m["gun"].get("spins"):
-            mz["spins"] = m["gun"]["spins"]
-        v["weapons"] = [{"weapon": "Fallout4.esm|064B87", "name": "Nose gun", "muzzles": [mz],
-                         "fire_sndr": "Fallout4.esm|0B21DA", "aim": {"yaw_deg": 110.0, "pitch_deg": [-60.0, 15.0]},
+        if m["gun"].get("fixed"):
+            # two guns, one each side, fixed forward: they fire in turn toward where you look, a few degrees at most
+            # from straight ahead, so the rounds stay clear of the helicopter
+            muz, gname, aim = m["gun"]["muzzles"], "Miniguns", {"yaw_deg": 4.0, "pitch_deg": [-20.0, 6.0]}
+        else:
+            mz = {"node": m["gun"]["muzzle"], "aims": m["gun"]["aims"]}
+            if m["gun"].get("spins"):
+                mz["spins"] = m["gun"]["spins"]
+            muz, gname, aim = [mz], "Nose gun", {"yaw_deg": 110.0, "pitch_deg": [-60.0, 15.0]}
+        v["weapons"] = [{"weapon": "Fallout4.esm|064B87", "name": gname, "muzzles": muz,
+                         "fire_sndr": "Fallout4.esm|0B21DA", "aim": aim,
                          "shots_per_charge": 120, "recharge_seconds": 8.0}]
         if wpn != "unlimited":
             v["weapons"][0]["ammo"] = "Fallout4.esm|01F66C"
         rid = ids.get(("PROJ", ob["static"] + "_Round"))
         if rid:
             # explosive rounds (Rounds): a 20 mm cannon's pace, each round bursting where it hits
-            v["weapons"][0].update({"name": "Nose cannon", "projectile": f"{plugin_name}|{rid}",
+            v["weapons"][0].update({"name": "Cannons" if m["gun"].get("fixed") else "Nose cannon", "projectile": f"{plugin_name}|{rid}",
                                     "shot_seconds": 0.15, "shots_per_charge": 60})
     elif wpn not in ("", "none"):
         print(f"[plugin] !! helicopter {ob['static']}: Weapon is {wpn}, but the model has no gun (name its parts Gun, "
@@ -318,7 +324,7 @@ def heli_entry(ob, m, plugin_name, ids, skins, pc):
         v["paints"] = paints
     print(f"[plugin] helicopter {ob['static']}: {L_m:.1f} m long, {mass:.0f} kg, cruise {0.65 * speed:.0f} / "
           f"boost {speed:.0f} km/h, {len(m['rotors'])} rotor(s) at {rpm} rpm, {len(v['seats']) - 1} follower seat(s), "
-          + ("a nose gun" + (" with spinning barrels" if m["gun"].get("spins") else "")
+          + (("two fixed side guns" if m["gun"].get("fixed") else "a nose gun") + (" with spinning barrels" if m["gun"].get("spins") else "")
              + (" firing explosive rounds" if v["weapons"][0].get("projectile") else "") + ", " if v.get("weapons") else "")
           + f"fuel {v.get('fuel_type', 'none')}" + (f", {len(paints) - 1} paint job(s) from your skins" if paints else ""))
     return v
