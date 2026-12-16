@@ -2028,7 +2028,9 @@ if BOATS and pts:
             if node is None:
                 continue
             ax = Vector((0.0, 0.0, 1.0)) if bp["role"] == "main" else _thin_axis(vs)
-            if bp["role"] == "tail" and abs(ax.x) >= max(abs(ax.y), abs(ax.z)):
+            if bp["role"] == "tail":
+                # a tail rotor always turns about the side-to-side axis; its shape can't always tell (a two-bladed
+                # one standing upright is as thin along the helicopter as across it)
                 ax = Vector((1.0 if ax.x >= 0 else -1.0, 0.0, 0.0))
             rad = max((v - ax * v.dot(ax)).length for v in vs)
             # the blades: runs of directions round the hub where the outer half of the rotor has vertices
@@ -2264,11 +2266,19 @@ if BOATS and pts:
             pp = (shift @ o.matrix_world).translation
             stand = "stand" in o.name.lower()
             z = pp.z if stand else pp.z - SIT_DROP          # a sitter's origin goes under the cushion, as the driver's
+            if not stand:
+                z += SEAT_ADJ[2]                            # and up/down with the driver's Seat adjust
+            # which way they face: the empty's own Y axis (its arrow in Blender's Front view), level
+            d_ = (shift @ o.matrix_world).to_3x3() @ Vector((0.0, 1.0, 0.0))
+            deg = round(math.degrees(math.atan2(d_.x, d_.y))) if d_.xy.length > 1e-6 else 0
+            face = {} if abs(deg) <= 10 else {"faces_back": True} if abs(deg) >= 170 else {"facing_deg": deg}
             places.append({"offset": [round((pp.x - seat[0]) * k_, 3), round((pp.y - seat[1]) * k_, 3),
-                                      round((z - seat[2]) * k_, 3)], **({"stand": True} if stand else {})})
+                                      round((z - seat[2]) * k_, 3)], **({"stand": True} if stand else {}), **face})
         info.pop("passenger", None)
         info["followers"] = places[:fol_n] if fol_n else places
-        log(f"{VK}: followers ride at your {len(info['followers'])} Passenger empt{'y' if len(info['followers']) == 1 else 'ies'}")
+        log(f"{VK}: followers ride at your {len(info['followers'])} Passenger empt{'y' if len(info['followers']) == 1 else 'ies'}"
+            + "".join(f"; {o.name} faces {'back' if p_.get('faces_back') else str(abs(p_['facing_deg'])) + chr(176) + (' right' if p_['facing_deg'] > 0 else ' left')}"
+                      for o, p_ in zip(fol_e, places) if p_.get("faces_back") or p_.get("facing_deg")))
     elif HELI:
         if HELI_SEATS:
             info["followers"] = [{"offset": [round((h_["at"][0] - seat[0]) * k_, 3), round((h_["at"][1] - seat[1]) * k_, 3),
