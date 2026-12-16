@@ -1819,6 +1819,17 @@ if BOATS and pts:
         seat = (sp.x, sp.y, sp.z - SIT_DROP)
         log(f"{VK}: the driver sits on your {seat_e[0].name} empty (put it on the cushion): marker {seat[0]:.1f}, "
             f"{seat[1]:.1f}, {seat[2]:.1f}")
+        if HELI and HELI_SEATS:
+            # the other parts named Seat stay followers' places (the one under your empty is yours)
+            _os = []
+            for sp_ in HELI_SEATS:
+                vs_ = sp_["verts"]
+                c_ = [(min(v[i] for v in vs_) + max(v[i] for v in vs_)) / 2 for i in range(3)]
+                up_ = [c for c, nm_ in sp_["faces"] if nm_.z > 0.6]
+                z_ = max(c.z for c in up_) if up_ else c_[2]
+                _os.append((math.hypot(c_[0] - seat[0], c_[1] - seat[1]), dict(name=sp_["name"], at=(c_[0], c_[1], z_ - SIT_DROP))))
+            _os.sort(key=lambda t: t[0])
+            HELI_SEATS[:] = [d_ for _, d_ in _os[1:]]
     elif CAR:
         seat = _find_car_seat(half_beam, half_length)
     elif HELI and HELI_SEATS:
@@ -1948,11 +1959,14 @@ if BOATS and pts:
         if _cm is not None:
             _gap = max(30.0, 0.25 * (_yf - _yr))
             _why = ""
-            if _cm[1] - _gap < _yr:
-                _yr = _cm[1] - _gap
+            # the physics may take the weight at the origin (the body's middle) rather than the hull's centre:
+            # the wheel nodes go round both
+            _ylo, _yhi = min(_cm[1], 0.0), max(_cm[1], 0.0)
+            if _ylo - _gap < _yr:
+                _yr = _ylo - _gap
                 _why = "back"
-            if _cm[1] + _gap > _yf:
-                _yf = _cm[1] + _gap
+            if _yhi + _gap > _yf:
+                _yf = _yhi + _gap
                 _why = (_why + " and " if _why else "") + "front"
             if _why:
                 log(f"helicopter: its weight's centre (y {_cm[1]:.1f}) is past the skids, so the {_why} wheel "
@@ -2132,7 +2146,13 @@ if BOATS and pts:
                 how = (f"a side stick {abs(dx) / 70:.2f} m to the pilot's {'right' if dx > 0 else 'left'}: "
                        f"the {'right' if dx > 0 else 'left'} hand on it, the other on the collective")
             else:
-                lh, rh = [0.0, 0.0, round(h * 0.6, 1)], [0.0, 0.0, round(h * 0.92, 1)]
+                def _on_stick(f_):
+                    # the stick's middle at that height: a bent or leaning stick's grip isn't straight above its foot
+                    zt = f_ * h
+                    near = [v for v in vs if abs(v.z - zt) < 0.08 * h] or vs
+                    return [round(sum(v.x for v in near) / len(near), 1), round(sum(v.y for v in near) / len(near), 1),
+                            round(zt, 1)]
+                lh, rh = _on_stick(0.6), _on_stick(0.92)
                 how = "the pilot's hands on it"
             stick = dict(node="Stick", axis=[0.0, 1.0, 0.0], turn_deg=10.0, pitch_deg=10.0,
                          left_hand=lh, right_hand=rh,

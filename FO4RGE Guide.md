@@ -245,6 +245,8 @@ Helicopters you fly with Fusion Vehicles' rotor flight, as its Ka-26 and vertibi
   - Wide cockpit: a follower sits on your right.
   - Put empties named **Seat** (you) and **Passenger** (a follower) on the cushions to choose yourself. Once you add Passenger empties, they replace the seats FO4RGE finds, so put one on the co-pilot's cushion too. Their Y arrow is the way each follower faces.
   - A tail rotor always spins about the side-to-side axis.
+  - The pilot's hands go on the stick where it actually is at grip height, so a bent or leaning stick is held at its grip.
+  - If the pilot sits too far back (clipping the seat back), put an empty named **Seat** on the cushion a little further forward; the other Seat parts stay followers' places.
   - Two guns, one on each side (pods on a plank or stub wings), both fire in turn and stay fixed facing forward, aiming only a few degrees, so the rounds stay clear of the helicopter. The collision stops inboard of them, so their rounds don't start inside it. A single gun near the nose is a turret and turns to where you aim.
 - **Health:** how much damage the vehicle takes before it blows up. Empty = FO4RGE's: boats 1000, ground vehicles 900, helicopters 1500 (for comparison, Fusion Vehicles' APC has 3000 and its tank 4000). Works for boats, ground vehicles and helicopters.
 - **Seat adjust:** **Seat up**, **Seat right** and **Seat forward (cm)** on the object move the driver's seat (negative = down, left, back), for boats, ground vehicles and helicopters. A helicopter's follower moves up and down with the pilot. Left empty, a helicopter's seats are 13 cm under the cushion FO4RGE finds, so heads clear the canopy.
