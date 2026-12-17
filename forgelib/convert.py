@@ -3,7 +3,7 @@ Model files that aren't .blend (glb, fbx, obj...): Blender imports them and save
 [nif] source = the original file; [nif] blend = the .blend made from it. When the original
 is newer than the .blend, the next build converts it again.
 """
-import os, sys
+import json, os, sys
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FORMATS = [".nif", ".glb", ".gltf", ".fbx", ".obj", ".dae", ".zae", ".ply", ".stl", ".usd", ".usda", ".usdc", ".usdz", ".abc"]
@@ -63,13 +63,36 @@ def sync(cfg, pdir, blender):
             return 1
         return 0                              # original moved away: keep using the .blend
     script = max(os.path.getmtime(os.path.join(HERE, "forgelib", f)) for f in ("import_model.py", "dae_import.py"))
+    stamp_path = blend + ".forge.json"     # the .blend as FO4RGE converted it: its time and size
     if os.path.isfile(blend):
         bt = os.path.getmtime(blend)
         if bt >= os.path.getmtime(src) and bt >= script:
             return 0
-        why = "changed" if os.path.getmtime(src) > bt else "is converted again by the updated FO4RGE"
+        if os.path.getmtime(src) > bt:
+            why = "changed"
+        else:
+            # only FO4RGE's importer is newer: convert again only a .blend nobody touched since. One edited in
+            # Blender, or replaced by an edited copy, is kept: an update must never undo someone's work
+            try:
+                with open(stamp_path) as f:
+                    st = json.load(f)
+                untouched = abs(st["mtime"] - bt) < 2 and st["size"] == os.path.getsize(blend)
+            except (OSError, ValueError, KeyError):
+                untouched = False
+            if not untouched:
+                print(f"[import] kept {os.path.basename(blend)}: it was edited or replaced since it was converted "
+                      f"(to convert {os.path.basename(src)} again with the updated FO4RGE, delete the .blend)", flush=True)
+                return 0
+            why = "is converted again by the updated FO4RGE"
     else:
         why = "has no .blend yet"
     print(f"[import] {os.path.basename(src)} {why}: converting it (edits to {os.path.basename(blend)} "
           "are replaced)", flush=True)
-    return 0 if convert(blender, src, blend, echo=lambda l: print(l, flush=True)) else 1
+    if not convert(blender, src, blend, echo=lambda l: print(l, flush=True)):
+        return 1
+    try:
+        with open(stamp_path, "w") as f:
+            json.dump({"mtime": os.path.getmtime(blend), "size": os.path.getsize(blend)}, f)
+    except OSError:
+        pass
+    return 0

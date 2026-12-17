@@ -56,7 +56,7 @@ The paths are saved in `tools.toml` next to FO4RGE:
 ## 3. Your first object
 
 1. Press **New project…**.
-2. **Your Blender model:** pick a `.blend`, or a `.glb`, `.gltf`, `.fbx`, `.obj`, `.dae`, `.ply`, `.stl`, `.usd` or `.abc`. Other formats are converted to a `.blend` for you. FO4RGE lists the meshes it found.
+2. **Your Blender model:** pick a `.blend`, or a `.glb`, `.gltf`, `.fbx`, `.obj`, `.dae`, `.ply`, `.stl`, `.usd` or `.abc`. Other formats are converted to a `.blend` for you. FO4RGE lists the meshes it found. The converted `.blend` (`<name>_converted.blend`) is made again only when the original file changes; once you edit it in Blender (or replace it with an edited copy), an FO4RGE update leaves it alone. Delete it to convert the original again.
 
    You can also pick a game mesh (`.nif`), for example to make a static prop from another mod drivable. Its parts keep their own materials and textures, so FO4RGE makes none for them, and the mod those come from has to stay installed. Use other people's meshes for your own testing only, unless their authors allow you to release them.
 3. In the list, mark each mesh as **Mesh** (goes in the model), **Collision** (what the player bumps into) or **Skip**. With no collision mesh, FO4RGE makes one from the model.
