@@ -20,9 +20,11 @@ Statics, containers, furniture, beds, lights, power switches and doors: swinging
 
 Cars and trucks you can drive with [Fusion Vehicles](https://github.com/Bryant-21/b21_vehicles): FO4RGE finds the wheels and puts each in the node that spins and steers it, cuts the collision at the axles, seats the driver behind the steering wheel with their feet on the floor, and lights the headlamps and tail lamps. An unnamed steering wheel is found by its shape.
 
-Helicopters you can fly with Fusion Vehicles: FO4RGE finds the main and tail rotors and spins them, seats the pilot with their hands on the stick, and sets up the landing points and the rotor flight. A Face budget thins models made for renders or other games.
+Helicopters you can fly with Fusion Vehicles: FO4RGE finds the main and tail rotors and spins them, seats the pilot with their hands on the stick (tandem cockpits put a follower in the gunner's seat), seats followers on Passenger empties, lands flat on the skids and sets up the rotor flight. A nose turret or twin side guns fire explosive rounds, rocket or missile pods fire missiles as a second weapon (Q switches), and glass canopies are see-through like the vertibird's. Health sets how much damage any drivable vehicle takes. A Face budget thins models made for renders or other games.
 
 Boats you can drive with [Fusion Vehicles](https://github.com/Bryant-21/b21_vehicles): FO4RGE makes the model, the furniture record and the vehicle's catalog file. It finds the driver's seat, lets the driver reach the wheel, turns the steering wheel as you steer and spins the propellers as you drive. Skins become paint jobs in Fusion Vehicles' Customize menu.
+
+Workshop menus: your own tab, a New submenu anywhere, a new top-level menu next to Structures and Decorations, or a submenu inside a category (the category becomes a menu holding it), all added by RobCo Patcher without editing vanilla records.
 
 Glowing parts can keep their texture's colours (screens, gauges) and blink (beacons, warning lights). Statics can get a bobbing copy that rocks gently, for boats moored on the water. **Plugin contents** lists everything in a plugin, flags leftovers and duplicates, shows which of your mods depend on it, and deletes records.
 
