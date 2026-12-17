@@ -1241,10 +1241,11 @@ end;
 // Fusion Vehicles' catalog names a record (MyMod.esp|000801)
 // a vehicle's missiles: the game's own missile launcher and its ammo, found by their EditorIDs (or the launcher
 // by the ammo it takes), so the catalog can name them
-procedure SayMissiles;
+procedure SayMissiles(edid: string);
 var
-  ammo, wpn, g, r, t: IInterface;
+  ammo, wpn, g, r, t, proj: IInterface;
   i: integer;
+  spd: double;
 begin
   ammo := FindRec('AMMO', 'AmmoMissile');
   wpn := FindRec('WEAP', 'MissileLauncher');
@@ -1267,6 +1268,26 @@ begin
   logSL.Add('FORGE-ID VWEAP missile ' + GetFileName(GetFile(wpn)) + '|' + IntToHex(FormID(wpn) and $FFFFFF, 6));
   logSL.Add('FORGE-ID VAMMO missile ' + GetFileName(GetFile(ammo)) + '|' + IntToHex(FormID(ammo) and $FFFFFF, 6));
   Say('missiles: ' + EditorID(wpn) + ' firing ' + EditorID(ammo));
+  // its own faster missile: the game's flies at about the speed of a helicopter at full tilt, so a turning
+  // helicopter catches its own missile; this one leaves it well behind
+  proj := Own('PROJ', edid);
+  if not Assigned(proj) then begin
+    t := LinksTo(ElementByPath(ammo, 'DNAM\Projectile'));
+    if not Assigned(t) then begin
+      Problem('missiles: AmmoMissile has no projectile');
+      Exit;
+    end;
+    proj := wbCopyElementToFile(t, plugin, True, True);
+    if not Assigned(proj) then begin
+      Problem('missiles: could not copy ' + EditorID(t));
+      Exit;
+    end;
+    SetElementEditValues(proj, 'EDID', edid);
+  end;
+  spd := GetElementNativeValues(proj, 'DNAM\Speed');
+  if spd < 6000 then SetElementNativeValues(proj, 'DNAM\Speed', 6000);
+  Say('missiles: ' + edid + ' flies at ' + GetElementEditValues(proj, 'DNAM\Speed') + ' (the game''s missile: ' + FloatToStr(spd) + ')');
+  logSL.Add('FORGE-ID PROJ ' + edid + ' ' + IntToHex(FormID(proj) and $FFFFFF, 6));
 end;
 
 procedure SayID(sig, edid: string);

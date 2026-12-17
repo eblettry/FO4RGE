@@ -321,6 +321,9 @@ def heli_entry(ob, m, plugin_name, ids, skins, pc):
                    "shots_per_charge": max(2, 2 * len(m["missiles"])), "recharge_seconds": 12.0, "shot_seconds": 0.5}
             if ma and ms != "unlimited":
                 msl["ammo"] = ma
+            pid = ids.get(("PROJ", ob["static"] + "_Missile"))
+            if pid:   # its own faster missile, so a turning helicopter doesn't catch it
+                msl["projectile"] = f"{plugin_name}|{pid}"
             v.setdefault("weapons", []).append(msl)
         else:
             print(f"[plugin] !! helicopter {ob['static']}: the missile launcher wasn't found, so no missiles")
@@ -645,8 +648,8 @@ def generate(cfg, pdir, result_path, ini_dir):
                     L.append(f"    MakeRound({q(ob['static'] + '_Round')}, {dmg}, 120);")
                     L.append(f"    SayID('PROJ', {q(ob['static'] + '_Round')});")
                 if kind == "helicopter" and str(ob.get("missiles", "") or "").strip().lower() not in ("no", "none", "off", "0") \
-                        and "    SayMissiles;" not in L:
-                    L.append("    SayMissiles;")
+                        and f"    SayMissiles({q(ob['static'] + '_Missile')});" not in L:
+                    L.append(f"    SayMissiles({q(ob['static'] + '_Missile')});")
                 ba = beam_args(ob)
                 if ba:
                     L.append(f"    MakeBeam({q(ob['static'] + '_Beam')}, {ba[0]}, {ba[1]}, {ba[2]});")
