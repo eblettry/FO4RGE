@@ -24,6 +24,14 @@ begin
   Say('!! ' + s);
 end;
 
+// a file the plugin needs loaded first; never the plugin itself (a record of its own, e.g. a tab another
+// project in it made, picked as the place: a plugin that is its own master makes a cycle mod managers refuse)
+procedure AddMaster(fileName: string);
+begin
+  if SameText(fileName, GetFileName(plugin)) then Exit;
+  AddMasterIfMissing(plugin, fileName);
+end;
+
 function GameMaster: IInterface;
 var
   i: integer;
@@ -318,7 +326,7 @@ begin
       Problem(edid + ': actor value ' + propAV[i] + ' not found');
       Continue;
     end;
-    AddMasterIfMissing(plugin, GetFileName(GetFile(av)));
+    AddMaster(GetFileName(GetFile(av)));
     if (ElementCount(lst) > 0) and (s = '') then e := ElementByIndex(lst, 0)
     else e := ElementAssign(lst, HighInteger, nil, False);
     SetElementEditValues(e, 'Actor Value', RefHex(av));
@@ -1516,7 +1524,7 @@ begin
               placeFile + ' in your load order? Pick the menu again');
       Exit;
     end;
-    AddMasterIfMissing(plugin, GetFileName(GetFile(c)));   // a mod's category makes that mod a master
+    AddMaster(GetFileName(GetFile(c)));   // a mod's category makes that mod a master
     kw := c;
     menuList := nil;
     Say('menu: straight into ' + placeLabel + ' = ' + EditorID(c) + ' [' + placeFile + ' ' + placeHex + '], no tab of its own');
@@ -1657,8 +1665,8 @@ begin
             parentFile + ' ' + parentHex + ') not found: is ' + placeFile + ' in your load order? Pick it again');
     Exit;
   end;
-  AddMasterIfMissing(plugin, GetFileName(GetFile(c)));
-  AddMasterIfMissing(plugin, GetFileName(GetFile(p)));
+  AddMaster(GetFileName(GetFile(c)));
+  AddMaster(GetFileName(GetFile(p)));
   nm := Trim(GetElementEditValues(c, 'FULL'));
   if nm = '' then nm := EditorID(c);
   hdr := Own('KYWD', edid + '_Filter');
@@ -1833,7 +1841,7 @@ begin
         Problem(edid + ': perk ' + perkList[i] + ' not found (use its EditorID, e.g. LocalLeader01)');
         Continue;
       end;
-      AddMasterIfMissing(plugin, GetFileName(GetFile(pk)));
+      AddMaster(GetFileName(GetFile(pk)));
       if (made = 0) and (ElementCount(conds) > 0) then c := ElementByIndex(conds, 0)
       else c := ElementAssign(conds, HighInteger, nil, False);
       made := made + 1;
@@ -1939,9 +1947,25 @@ begin
   end;
 end;
 
+// a plugin listed among its own masters (built by an older FO4RGE): CleanMasters drops it, as nothing can use it
+procedure DropSelfMaster;
+var
+  i: integer;
+begin
+  for i := 0 to MasterCount(plugin) - 1 do
+    if SameText(GetFileName(MasterByIndex(plugin, i)), GetFileName(plugin)) then begin
+      CleanMasters(plugin);
+      Say('removed ' + GetFileName(plugin) + ' from its own masters (a cycle: mod managers warn about it)');
+      Exit;
+    end;
+end;
+
 procedure ForgeEnd;
 begin
-  if Assigned(plugin) then CheckESL;
+  if Assigned(plugin) then begin
+    DropSelfMaster;
+    CheckESL;
+  end;
   if problems = 0 then logSL.Add('FORGE-PASS') else logSL.Add('FORGE-FAIL ' + IntToStr(problems));
   logSL.SaveToFile(resultPath);
 end;
