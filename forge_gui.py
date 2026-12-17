@@ -200,8 +200,10 @@ SECTIONS = [
                "With Tab name empty, this name is your tab instead: one level, your objects in it. The submenu gets "
                "the tab icon as its icon. Other "
                "projects can put their tabs in it too: give the same name in a project added to the same "
-               "plugin, or pick it in Workshop menu after a build. Not with a category picked in Workshop menu (e.g. "
-               "Furniture > Chairs): a category holds objects, not submenus"),
+               "plugin, or pick it in Workshop menu after a build. With a category picked in Workshop menu (e.g. "
+               "Furniture > Chairs, which holds objects, not submenus), FO4RGE turns the category into a menu "
+               "of the same name holding the original category and your submenu. With Main menu picked, it's a "
+               "new top-level menu, next to Structures and Decorations"),
         F("plugin.tab.name", "Tab name", width=24,
           help="the name of FO4RGE's own tab, the category your objects show in, in the menu above (e.g. "
                "Chairz in Furniture: Furniture > Chairz > your objects). Empty = New submenu's name if it has one, "
@@ -436,11 +438,16 @@ def from_text(f, s):
 
 # ============================================================== field widgets
 def submenu_warning(sub, place):
-    """New submenu + a category picked in Workshop menu: a category can't hold a submenu"""
-    return (f"{place.get('label') or place_text(place)} is a category: it holds objects, not submenus, so the new submenu "
-            f"\"{sub}\" can't go in it.\n\n"
-            "In Workshop menu, pick a menu (a list that holds other entries, e.g. Furniture) "
-            "for it instead, or clear New submenu to put your objects straight into the category.")
+    """New submenu + a category picked in Workshop menu: the category becomes a menu to hold it"""
+    nm = place.get('label') or place_text(place)
+    if not place.get("parent_file"):
+        return (f"{nm} is a category: it holds objects, not submenus. To put the new submenu \"{sub}\" in it, "
+                "FO4RGE turns it into a menu, and for that it needs to know which menu the category is in: "
+                "pick it again in Workshop menu (press Scan my load order first if it isn't listed).")
+    return (f"{nm} is a category: it holds objects, not submenus. To put the new submenu \"{sub}\" in it, "
+            f"FO4RGE turns it into a menu of the same name, holding the original {nm.split(' > ')[-1]} (everything "
+            f"in it stays there) and your \"{sub}\".\n\n"
+            "In game it moves to the end of its menu. Other mods that add to the category keep working.")
 
 
 class FieldRow:
@@ -505,7 +512,7 @@ class FieldRow:
             app = self.lbl.winfo_toplevel()
             sub = str(get_path(getattr(app, "cfg", {}) or {}, "plugin.submenu") or "").strip()
             if v.get("kind") == "category" and sub:
-                messagebox.showwarning(APP, submenu_warning(sub, v), parent=app)
+                messagebox.showinfo(APP, submenu_warning(sub, v), parent=app)
             self.set_place(v)
 
     def set_place(self, v):
@@ -1000,13 +1007,16 @@ class MenuPicker(tk.Toplevel):
                 nm += f"  [{v['file']}]"
             return nm + ("" if v["sig"] == "KYWD" else "  ▸")
 
-        def add(parent, k, path, seen):
+        def add(parent, k, path, seen, pk=None):
             v = lists[k]
             nm = v["name"] or v["edid"]
             iid = self.tree.insert(parent, "end", text=label(v))
             p = path + [nm]
             self.info[iid] = dict(kind="category" if v["sig"] == "KYWD" else "list",
                                   file=v["file"], id=v["id"], label=" > ".join(p))
+            if pk is not None and v["sig"] == "KYWD":
+                # the menu it's in: a New submenu here turns the category into a menu (WrapCategory)
+                self.info[iid].update(parent_file=lists[pk]["file"], parent_id=lists[pk]["id"])
             if cur and cur.get("file", "").lower() == v["file"].lower() and \
                     cur.get("id", "").lower() == v["id"].lower():
                 self.tree.see(iid)
@@ -1014,10 +1024,18 @@ class MenuPicker(tk.Toplevel):
             if k in seen:
                 return
             for _, c in v["kids"]:
-                add(iid, c, p, seen | {k})
+                add(iid, c, p, seen | {k}, k)
         for k in main:
-            for _, c in lists[k]["kids"]:
-                add("", c, [], {k})
+            # the main workshop menu itself (Structures, Decorations... are in it): pick it to make a
+            # top-level menu or tab of your own
+            v = lists[k]
+            top = self.tree.insert("", "end", text="Main menu (top level)  ▸", open=True)
+            self.info[top] = dict(kind="list", file=v["file"], id=v["id"], label="Main menu")
+            if cur and cur.get("file", "").lower() == v["file"].lower() and cur.get("id", "").lower() == v["id"].lower():
+                self.tree.see(top)
+                self.tree.selection_set(top)
+            for _, c in v["kids"]:
+                add(top, c, [], {k}, k)
         if other:
             o = self.tree.insert("", "end", text="Other menu lists")
             for k in sorted(other, key=lambda k: lists[k]["name"] or lists[k]["edid"]):
@@ -1934,7 +1952,7 @@ class App(tk.Tk):
         project, cfg, force = self.path, json.loads(json.dumps(self.cfg)), self.force_tex.get()
         _pl = cfg.get("plugin") or {}
         if "plugin" in keys and str(_pl.get("submenu", "") or "").strip() and \
-                (_pl.get("place") or {}).get("kind") == "category":
+                (_pl.get("place") or {}).get("kind") == "category" and not (_pl.get("place") or {}).get("parent_file"):
             messagebox.showwarning(APP, submenu_warning(str(_pl["submenu"]).strip(), _pl["place"]), parent=self)
             return
         if "package" in keys:

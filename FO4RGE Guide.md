@@ -116,6 +116,7 @@ In the Plugin section, **Workshop menu** has a **Pick…** button. The picker li
 | nothing | in a tab of its own at the top level of Decorations | F4SE + RobCo Patcher |
 | a menu or submenu, e.g. **Furniture** | in a tab of its own inside it: *Furniture > your tab > object* | F4SE + RobCo Patcher |
 | a category, e.g. **Furniture > Chairs** | straight in it, with the vanilla chairs; no tab | nothing |
+| **Main menu (top level)** | a tab of its own next to Structures, Decorations, Furniture... | F4SE + RobCo Patcher |
 
 Entries with children in the picker are menus. The others are categories.
 
@@ -139,7 +140,9 @@ Entries with children in the picker are menus. The others are categories.
 
 Use a New submenu with a Tab name when you want several tabs grouped together, for example *Furniture > My Mod > Chairs / Tables / Beds*. Other projects can add their tabs to it: give the same New submenu name in a project in the same plugin, or pick the submenu in Workshop menu after a build.
 
-A New submenu can't go in a category. FO4RGE warns you if you try.
+**A top-level menu:** pick **Main menu (top level)** at the top of the picker and give a New submenu name (say `Aircraft`): it sits next to Structures and Decorations, with your tab(s) inside.
+
+**A submenu in a category:** a category (e.g. *Furniture > Chairs*) holds objects, not submenus. Pick one with a New submenu set and FO4RGE turns it into a menu of the same name and icon, holding the original category (everything in it stays there, other mods' chairs included) and your submenu: *Furniture > Chairs > Chairs / Chairz*. RobCo Patcher swaps it in while the game runs, so no vanilla or other mod's record is edited. In game it moves to the end of its menu. Projects that put a submenu in the same category share the one menu. Needs RobCo Patcher 2.8 or later. If FO4RGE asks you to pick the category again, it's a place picked with an older FO4RGE: pick it again in the menu picker.
 
 ## 7. Object types
 

@@ -131,21 +131,33 @@ def effective_place(pc):
 
 
 def submenu_problem(pc):
-    """New submenu with a category picked in Submenu: a category holds objects, not submenus"""
+    """New submenu with a category picked in Workshop menu: the category becomes a menu (WrapCategory), which
+    needs the menu the category is in (picked with an FO4RGE that records it)"""
     nm = " ".join(str(pc.get("submenu", "") or "").split())
     place = pc.get("place") or {}
-    if nm and place.get("kind") == "category":
-        return (f"New submenu \"{nm}\": {place.get('label') or 'the place picked in Submenu'} is a category "
-                "(it holds objects, not submenus), so the submenu can't go in it. Pick a menu in Submenu "
-                "(e.g. Furniture), or clear New submenu")
+    if nm and place.get("kind") == "category" and not (place.get("parent_file") and place.get("parent_id")):
+        return (f"New submenu \"{nm}\": {place.get('label') or 'the place picked in Workshop menu'} is a category, "
+                "so FO4RGE turns it into a menu to hold the submenu, and needs to know which menu the category is "
+                "in: pick it again in Workshop menu")
     return None
+
+
+def wrap_ids(pc):
+    """New submenu in a category: the EditorID of the menu the category becomes, from the category (so every
+    project putting a submenu in it shares one), or None"""
+    place = effective_place(pc)
+    if not (" ".join(str(pc.get("submenu", "") or "").split()) and place.get("kind") == "category"
+            and place.get("parent_file") and place.get("parent_id")):
+        return None
+    tag = re.sub(r"[^A-Za-z0-9]", "", f"{place['file'].rsplit('.', 1)[0]}_{place['id']}")
+    return f"FORGE_Wrap_{tag}"
 
 
 def submenu_ids(pc):
     """[plugin] submenu = a new submenu's name: the EditorIDs of its form list, keyword and icon, from
     its name (so projects in one plugin that name the same submenu share it), or None"""
     nm = " ".join(str(pc.get("submenu", "") or "").split())
-    if not nm or effective_place(pc).get("kind") == "category":
+    if not nm or (effective_place(pc).get("kind") == "category" and not wrap_ids(pc)):
         return None
     if not str((pc.get("tab") or {}).get("name", "") or "").strip():
         return None             # no Tab name: the New submenu's name is the tab (one level, no list)
@@ -693,7 +705,8 @@ def generate(cfg, pdir, result_path, ini_dir):
     tab = dict(pc.get("tab") or {})
     _stem = os.path.splitext(pc["file"])[0]
     _sub = " ".join(str(pc.get("submenu", "") or "").split())
-    if not str(tab.get("name", "") or "").strip() and (pc.get("place") or {}).get("kind") == "category":
+    if not str(tab.get("name", "") or "").strip() and (pc.get("place") or {}).get("kind") == "category" \
+            and not wrap_ids(pc):
         tab["name"] = _stem                     # straight into a category: no tab is made, nothing to say
     elif not str(tab.get("name", "") or "").strip():
         if _sub:            # New submenu with no Tab name: one level, a tab with that name, objects in it
@@ -709,6 +722,8 @@ def generate(cfg, pdir, result_path, ini_dir):
     if place.get("kind") in ("list", "category") and place.get("file") and place.get("id"):
         L.append(f"    SetPlace({q(place['kind'])}, {q(place['file'])}, {q(place['id'])}, "
                  f"{q(place.get('label', ''))});")
+    if wrap_ids(pc):
+        L.append(f"    WrapCategory({q(place['parent_file'])}, {q(place['parent_id'])}, {q(wrap_ids(pc))});")
     # the plugin's own project puts its tab in the menu; one added to the plugin shares a tab of the same name
     L.append(f"    tabOwner := {'False' if pc.get('merge_into') else 'True'};")
     L.append(f"    MakeTab({q(tab['keyword'])}, {q(tab['name'])}, {q(pc.get('menu', 'Decorations'))});")

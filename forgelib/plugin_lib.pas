@@ -4,7 +4,7 @@
 unit ForgePlugin;
 
 var
-  plugin, kw, menuList, subList: IInterface;
+  plugin, kw, menuList, subList, wrapList, wrapParent, wrapCat: IInterface;
   tabShared, tabOwner, tabIconSkip: boolean;
   placeKind, placeFile, placeHex, placeLabel: string;
   robcoSL, logSL, compNames, compCounts, seatX, seatY, seatZ, seatH, perkList, propAV, propVal: TStringList;
@@ -98,6 +98,7 @@ var
 begin
   logSL := TStringList.Create;
   robcoSL := TStringList.Create;
+  wrapList := nil; wrapParent := nil; wrapCat := nil;
   compNames := TStringList.Create;
   compCounts := TStringList.Create;
   seatX := TStringList.Create; seatY := TStringList.Create;
@@ -1547,6 +1548,9 @@ begin
     else
       Problem('menu ' + placeLabel + ' (' + placeFile + ' ' + placeHex + ') not found: is ' +
               placeFile + ' in your load order? Pick the menu again');
+  end else if placeKind = 'wrap' then begin
+    menuList := wrapList;
+    Say('menu ' + placeLabel + ' = ' + EditorID(menuList) + ' (the category turned into a menu)');
   end else
     FindMenu(menuName);
 end;
@@ -1610,6 +1614,99 @@ begin
     end else
       Problem('icon ' + edid + ': material swap ' + swap + ' not found');
   end;
+end;
+
+// the icon mesh of a menu entry: the Art Object tagged with its keyword, in any loaded file ('' if none)
+function IconMeshOf(k: IInterface): string;
+var
+  i, j, m: integer;
+  g, a, kws, t: IInterface;
+begin
+  Result := '';
+  for i := 0 to FileCount - 1 do begin
+    g := GroupBySignature(FileByIndex(i), 'ARTO');
+    for j := 0 to ElementCount(g) - 1 do begin
+      a := ElementByIndex(g, j);
+      kws := ElementByPath(a, 'KWDA');
+      for m := 0 to ElementCount(kws) - 1 do begin
+        t := LinksTo(ElementByIndex(kws, m));
+        if Assigned(t) and (GetLoadOrderFormID(t) = GetLoadOrderFormID(k)) then begin
+          Result := GetElementEditValues(a, 'Model\MODL');
+          if Result <> '' then Exit;
+        end;
+      end;
+    end;
+  end;
+end;
+
+// a New submenu in a category (which holds objects, not submenus): the category becomes a menu of the same
+// name and icon, holding the original category (all that's in it stays there) and then the submenus put in
+// it. RobCo Patcher swaps the category for the new menu in the menu it was in (WriteIni), so no vanilla or
+// other mod's record is edited. Every project putting a submenu in the same category shares the menu (edid)
+procedure WrapCategory(parentFile, parentHex, edid: string);
+var
+  c, p, hdr, lst, ents, e, t, keepKw: IInterface;
+  keep: TStringList;
+  i: integer;
+  nm, mesh: string;
+begin
+  c := FindPlaced('KYWD', placeFile, placeHex);
+  p := FindPlaced('FLST', parentFile, parentHex);
+  if not (Assigned(c) and Assigned(p)) then begin
+    Problem('menu category ' + placeLabel + ' (' + placeFile + ' ' + placeHex + ') or the menu it is in (' +
+            parentFile + ' ' + parentHex + ') not found: is ' + placeFile + ' in your load order? Pick it again');
+    Exit;
+  end;
+  AddMasterIfMissing(plugin, GetFileName(GetFile(c)));
+  AddMasterIfMissing(plugin, GetFileName(GetFile(p)));
+  nm := Trim(GetElementEditValues(c, 'FULL'));
+  if nm = '' then nm := EditorID(c);
+  hdr := Own('KYWD', edid + '_Filter');
+  if not Assigned(hdr) then hdr := NewRec('KYWD', edid + '_Filter');
+  if not Assigned(ElementByPath(hdr, 'FULL')) then Add(hdr, 'FULL', True);
+  SetElementEditValues(hdr, 'FULL', nm);
+  if not Assigned(ElementByPath(hdr, 'TNAM')) then Add(hdr, 'TNAM', True);
+  SetElementEditValues(hdr, 'TNAM', 'Recipe Filter');
+  lst := Own('FLST', edid);
+  if not Assigned(lst) then lst := NewRec('FLST', edid);
+  if not Assigned(ElementByPath(lst, 'FULL')) then Add(lst, 'FULL', True);
+  SetElementEditValues(lst, 'FULL', nm);
+  // its header keyword first (name and icon), the original category, then what's in it already
+  keep := TStringList.Create;
+  try
+    ents := ElementByPath(lst, 'FormIDs');
+    for i := 0 to ElementCount(ents) - 1 do begin
+      t := LinksTo(ElementByIndex(ents, i));
+      if Assigned(t) and (GetLoadOrderFormID(t) <> GetLoadOrderFormID(hdr)) and
+         (GetLoadOrderFormID(t) <> GetLoadOrderFormID(c)) then keep.Add(RefHex(t));
+    end;
+    RemoveElement(lst, 'FormIDs');
+    ents := Add(lst, 'FormIDs', True);
+    if ElementCount(ents) = 0 then ElementAssign(ents, HighInteger, nil, False);
+    SetEditValue(ElementByIndex(ents, 0), RefHex(hdr));
+    e := ElementAssign(ents, HighInteger, nil, False);
+    SetEditValue(e, RefHex(c));
+    for i := 0 to keep.Count - 1 do begin
+      e := ElementAssign(ents, HighInteger, nil, False);
+      SetEditValue(e, keep[i]);
+    end;
+  finally
+    keep.Free;
+  end;
+  mesh := IconMeshOf(c);
+  if mesh <> '' then begin                      // the category's own icon, on the new menu
+    keepKw := kw;
+    kw := hdr;
+    MakeArt(edid + '_Icon', mesh, '', True);
+    kw := keepKw;
+  end;
+  wrapList := lst; wrapParent := p; wrapCat := c;
+  placeKind := 'wrap';
+  Say('category ' + placeLabel + ' (' + EditorID(c) + ') becomes the menu ' + edid + ' "' + nm + '" id ' +
+      LocalHex(lst) + ' in ' + EditorID(p) + ', holding the original category and your submenu; icon ' + mesh);
+  // so this build's saved menu list shows it at once (RobCo Patcher swaps it in, in game)
+  robcoSL.Add(LowerCase(GetFileName(GetFile(p))) + '|' + LocalHex(p) + '>' +
+              LowerCase(GetFileName(plugin)) + '|' + LocalHex(lst));
 end;
 
 // a new submenu in the chosen menu, with this project's tab inside it: a form list whose first
@@ -1788,6 +1885,7 @@ end;
 procedure WriteIni(dir, fileName: string);
 var
   sl: TStringList;
+  i: integer;
 begin
   if tabShared then begin                    // the tab's own project's ini puts it in the menu already
     sl := TStringList.Create;
@@ -1803,6 +1901,12 @@ begin
   if not (Assigned(menuList) and Assigned(kw)) then Exit;
   sl := TStringList.Create;
   try
+    if Assigned(wrapList) then begin            // a category turned into a menu: swap it for the menu
+      sl.Add('filterByFormLists=' + GetFileName(GetFile(wrapParent)) + '|' + LocalHex(wrapParent) +
+             ':formsToRemove=' + GetFileName(GetFile(wrapCat)) + '|' + LocalHex(wrapCat));
+      sl.Add('filterByFormLists=' + GetFileName(GetFile(wrapParent)) + '|' + LocalHex(wrapParent) +
+             ':formsToAdd=' + GetFileName(plugin) + '|' + LocalHex(wrapList));
+    end;
     if Assigned(subList) then                   // a new submenu: the list goes in the menu, the tab is in it
       sl.Add('filterByFormLists=' + GetFileName(GetFile(menuList)) + '|' + LocalHex(menuList) +
              ':formsToAdd=' + GetFileName(plugin) + '|' + LocalHex(subList))
@@ -1811,7 +1915,7 @@ begin
            ':formsToAdd=' + GetFileName(plugin) + '|' + LocalHex(kw));
     ForceDirectories(dir);
     sl.SaveToFile(dir + fileName);
-    Say('ini ' + sl[0]);
+    for i := 0 to sl.Count - 1 do Say('ini ' + sl[i]);
   finally
     sl.Free;
   end;
