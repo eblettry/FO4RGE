@@ -315,7 +315,9 @@ def heli_entry(ob, m, plugin_name, ids, skins, pc):
         mw, ma = ids.get(("VWEAP", "missile")), ids.get(("VAMMO", "missile"))
         if mw:
             msl = {"weapon": mw, "name": "Missiles", "muzzles": [{"node": n_} for n_ in m["missiles"]],
-                   "aim": {"yaw_deg": 4.0, "pitch_deg": [-20.0, 6.0]},
+                   # fixed: straight along the nose, never turned toward the crosshair (a wing muzzle turned in
+                   # toward a point on or near the helicopter fires its missile into it)
+                   "aim": {"yaw_deg": 0.0, "pitch_deg": [0.0, 0.0]},
                    "shots_per_charge": max(2, 2 * len(m["missiles"])), "recharge_seconds": 12.0, "shot_seconds": 0.5}
             if ma and ms != "unlimited":
                 msl["ammo"] = ma
