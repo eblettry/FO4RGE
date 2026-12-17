@@ -405,6 +405,7 @@ HELI_ROTORS = {}                              # object name -> "main" or "tail"
 HELI_GROUPS = {}                              # "main"/"tail" -> world-space centre of its parts
 HELI_SEATS = []                               # [verts (nif space), faces' (centre, normal)] per part named Seat
 HELI_GUN = set()                              # the gun's parts (object names)
+HELI_HULL = []                                # a helicopter's collision hull points, in the nif's frame
 HELI_MISSILE_PODS = {}                        # missile pods / rocket pods: part name -> its vertices, in the blend
 HELI_GUN_SIDE = {}                            # twin fixed guns (pods on either side): part name -> "R" or "L"
 def _glass_why(sh, bgsm, tex, src_mat):
@@ -1445,6 +1446,8 @@ if COL_NAME:
                     cos = [c for c in cos if _in["L"] + m_ < (shift @ c).x < _in["R"] - m_] or cos
                     log(f"helicopter: collision stops inboard of the side {'guns' if HELI_GUN_SIDE else 'missile pods'} ({n0 - len(cos)} of {n0} points left out), "
                         "so what they fire starts outside it")
+            if HELI:
+                HELI_HULL = [shift @ c for c in cos]
             if BOAT_ZCUT is not None:
                 cos = [c for c in cos if c.z <= BOAT_ZCUT + 1e-6] or cos
             if CAR_ZCUT is not None:      # the body above the axles: the tyres carry it, nothing low scrapes
@@ -2266,6 +2269,20 @@ if BOATS and pts:
                 tips.append(((min(w.x for w in ws) + max(w.x for w in ws)) / 2, max(w.y for w in ws) + 4,
                              (min(w.z for w in ws) + max(w.z for w in ws)) / 2))
             how = f"the front of {', '.join(sorted(HELI_MISSILE_PODS))[:100]}"
+        # a missile starts ahead of the collision beside it: in a banked turn the model leans while the collision
+        # doesn't quite follow, and a pod's mouth only just outside the hull can swing inside it for a moment, the
+        # missile hitting the helicopter. The hull points out to the side (at least 40% of the way out to the pod) are
+        # what's beside it: the stub wings and the fuselage's sides, not the nose
+        moved = []
+        for i, tip in enumerate(tips):
+            band = [h for h in HELI_HULL if abs(h.x) >= 0.4 * abs(tip[0]) and (h.x > 0) == (tip[0] > 0)]
+            front = max((h.y for h in band), default=None)
+            if front is not None and abs(tip[0]) > 1 and tip[1] < front + 40:
+                moved.append(f"{front + 40 - tip[1]:.0f}")
+                tips[i] = (tip[0], front + 40, tip[2])
+        if moved:
+            log(f"helicopter: missiles start {'/'.join(moved)} units further forward, ahead of the collision beside "
+                "the pods, so a banked turn doesn't fire them into the helicopter")
         for i, tip in enumerate(tips):
             nm = f"MissileMuzzle{i + 1}"
             old = objs.get(nm)
