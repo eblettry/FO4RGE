@@ -578,6 +578,15 @@ def generate(cfg, pdir, result_path, ini_dir):
         if ob.get("type", "static") not in SIGS:
             raise SystemExit(f"[plugin] !! {ob.get('name')}: type '{ob.get('type')}' isn't supported yet "
                              f"(use one of: {', '.join(SIGS)})")
+    # two rows with one EditorID write one record: the last row wins and the other object vanishes
+    seen = {}
+    for ob in pc.get("objects", []):
+        k = str(ob.get("static", "")).lower()
+        if k in seen:
+            raise SystemExit(f"[plugin] !! objects '{seen[k]}' and '{ob.get('name')}' both have the EditorID "
+                             f"{ob.get('static')} (a copied row?): they'd be one record, and only the last row "
+                             "would be in the game. Give each object its own EditorID in the Objects tab")
+        seen[k] = ob.get("name")
     # objects the Model step sets up (seats, doors, lights...) must use the mesh it makes
     _out = str(cfg.get("nif", {}).get("output", ""))
     _outs = {_out.replace("/", "\\").lower(),
