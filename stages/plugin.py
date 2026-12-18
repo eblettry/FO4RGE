@@ -735,7 +735,7 @@ def generate(cfg, pdir, result_path, ini_dir):
                  f"{q(tab.get('icon_mesh', pc['objects'][0]['model']) if tab.get('icon') else '')});")
     for k, v in pc.get("components", {}).items():
         L.append(f"    CompAdd({q(k)}, {int(v)});")
-    used_recipes = set()
+    used_recipes, used_icons = set(), set()
     for ob in pc["objects"]:
         swap = swap_of.get(ob.get("skin", ""), "") if ob.get("skin") else ""
         for pk in split_list(ob.get("perks", "")):
@@ -749,8 +749,17 @@ def generate(cfg, pdir, result_path, ini_dir):
                   f"it gets {new}, so both show in the workshop", flush=True)
             rec = new
         used_recipes.add(rec.lower())
+        icon = str(ob.get("icon", "") or "")
+        if icon and icon.lower() in used_icons:
+            # a copied row keeps the icon's name: both recipes would show one icon, in the last row's skin
+            new = ob["static"] + "_ItemArt"
+            print(f"[plugin] note: {ob['static']}'s Item icon is {icon}, as another object's (a copied row?): "
+                  f"it gets {new}, so each shows its own skin in the workshop", flush=True)
+            icon = new
+        if icon:
+            used_icons.add(icon.lower())
         L.append(f"    MakeRecipe({q(rec)}, {q(sig_of(ob))}, {q(ob['static'])}, "
-                 f"{q(ob.get('icon', ''))}, "
+                 f"{q(icon)}, "
                  f"{q(ob['model'])}, {q(swap)}, {q(' '.join(str(ob.get('description', '')).split()))});")
     L.append(f"    WriteIni({q(ini_dir + os.sep)}, {q(ini_name(cfg))});")
     for x in robco_adds(cfg.get("_data_dir", "")) if cfg.get("_data_dir") else []:
