@@ -216,16 +216,18 @@ def write_menu_hub(cfg, pdir, out_data, name, data_dir=""):
         os.remove(hub)
     if not others:
         return True
-    mine = _top_menus([ini_dir], name)
+    # the plugin's own top-level menu: its ini may come from another project added to the same plugin
+    build_root = os.path.dirname(os.path.normpath(cfg["_build"]))
+    dirs = [ini_dir] + ([os.path.join(build_root, p, "Data", "F4SE", "Plugins", "RobCo_Patcher", "Formlist")
+                         for p in sorted(os.listdir(build_root))] if os.path.isdir(build_root) else [])
     recs, _ = esp_read.read(os.path.join(out_data, name))
-    mine = [i for i in mine if i in recs and recs[i][0] == "FLST"]
+    mine = [i for i in dict.fromkeys(_top_menus(dirs, name)) if i in recs and recs[i][0] == "FLST"]
     if not mine:
         print(f"[plugin] !! Absorb menus from: {name} has no top-level menu of its own to take the others in. "
               "Pick Main menu in Workshop menu and give a New submenu name (e.g. SSGSS Vehicles), then build again")
         return False
     lines = ["; FO4RGE menu hub: only acts on the mods below when they're installed too.",
              "; Named zzz_ so RobCo Patcher reads it after their own inis."]
-    build_root = os.path.dirname(os.path.normpath(cfg["_build"]))
     for other in others:
         cands = []
         if os.path.isdir(build_root):
