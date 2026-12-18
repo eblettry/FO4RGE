@@ -80,6 +80,9 @@ def collect(cfg, pdir, tools, own_plugin=True):
         if _plugin.effective_place(pc).get("kind") != "category":
             need(path("F4SE\\Plugins\\RobCo_Patcher\\Formlist", _plugin.ini_name(dict(cfg, plugin=pc))),
                  "RobCo Patcher ini")
+        if _plugin.absorb_list(pc):
+            need(path("F4SE\\Plugins\\RobCo_Patcher\\Formlist", _plugin.hub_ini_name(pc)),
+                 "menu hub ini (Absorb menus from; build the Plugin step)")
         # boats: Fusion Vehicles' catalog, which makes them drivable
         if any(ob.get("type") in ("boat", "vehicle", "helicopter") for ob in pc.get("objects", [])):
             need(path("F4SE\\Plugins\\B21_Vehicles", _plugin.boat_catalog_name(dict(cfg, plugin=pc))),

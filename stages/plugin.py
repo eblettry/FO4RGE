@@ -166,6 +166,112 @@ def submenu_ids(pc):
             "icon": f"FORGE_MenuArt_{tag}"}
 
 
+MAIN_MENU = "fallout4.esm|106da2"
+
+
+def _top_menus(ini_dirs, plugin):
+    """the menus plugin's RobCo inis add to the main workshop menu: [local id]"""
+    ids = []
+    for d in ini_dirs:
+        if not os.path.isdir(d):
+            continue
+        for fn in sorted(os.listdir(d)):
+            if not fn.lower().endswith(".ini") or fn.lower().startswith("zzz_"):
+                continue
+            for line in open(os.path.join(d, fn), encoding="utf-8", errors="replace"):
+                line = line.split(";")[0].strip()
+                if not line.lower().startswith("filterbyformlists=") or ":formstoadd=" not in line.lower():
+                    continue
+                lst, add = line.split("=", 1)[1].split(":", 1)
+                if lst.strip().lower() != MAIN_MENU:
+                    continue
+                for f in add.split("=", 1)[1].split(","):
+                    pf, _, hx = f.strip().rpartition("|")
+                    if pf.lower() == plugin.lower():
+                        try:
+                            ids.append(int(hx, 16))
+                        except ValueError:
+                            pass
+    return ids
+
+
+def absorb_list(pc):
+    return [x.strip() for x in str(pc.get("absorb_menus", "") or "").replace(";", ",").split(",") if x.strip()]
+
+
+def hub_ini_name(pc):
+    return f"zzz_{os.path.splitext(pc['file'])[0]}_MenuHub.ini"
+
+
+def write_menu_hub(cfg, pdir, out_data, name, data_dir=""):
+    """Absorb menus from: this plugin's top-level menu takes in the tabs of other mods' top-level menus
+    of the same name, and takes those menus off the main menu, when those mods are installed too.
+    RobCo Patcher skips lines naming a plugin that isn't loaded, and reads this zzz_ ini last"""
+    from forgelib import esp_read
+    pc = cfg["plugin"]
+    others = absorb_list(pc)
+    ini_dir = os.path.join(out_data, "F4SE", "Plugins", "RobCo_Patcher", "Formlist")
+    hub = os.path.join(ini_dir, hub_ini_name(pc))
+    if os.path.isfile(hub):
+        os.remove(hub)
+    if not others:
+        return True
+    mine = _top_menus([ini_dir], name)
+    recs, _ = esp_read.read(os.path.join(out_data, name))
+    mine = [i for i in mine if i in recs and recs[i][0] == "FLST"]
+    if not mine:
+        print(f"[plugin] !! Absorb menus from: {name} has no top-level menu of its own to take the others in. "
+              "Pick Main menu in Workshop menu and give a New submenu name (e.g. SSGSS Vehicles), then build again")
+        return False
+    lines = ["; FO4RGE menu hub: only acts on the mods below when they're installed too.",
+             "; Named zzz_ so RobCo Patcher reads it after their own inis."]
+    build_root = os.path.dirname(os.path.normpath(cfg["_build"]))
+    for other in others:
+        cands = []
+        if os.path.isdir(build_root):
+            for proj in os.listdir(build_root):
+                d = os.path.join(build_root, proj, "Data")
+                if os.path.isfile(os.path.join(d, other)) and os.path.normpath(d) != os.path.normpath(out_data):
+                    cands.append(d)
+        if data_dir and os.path.isfile(os.path.join(data_dir, other)):
+            cands.append(data_dir)
+        cands.sort(key=lambda d: os.path.getmtime(os.path.join(d, other)), reverse=True)
+        if not cands:
+            print(f"[plugin] !! Absorb menus from: {other} not found, neither built by one of your projects "
+                  "nor in your Data folder. Build that project first (or install the mod)")
+            return False
+        d = cands[0]
+        orecs, omasters = esp_read.read(os.path.join(d, other))
+        theirs = [i for i in _top_menus([os.path.join(d, "F4SE", "Plugins", "RobCo_Patcher", "Formlist")], other)
+                  if i in orecs and orecs[i][0] == "FLST"]
+        for m in mine:
+            mname = recs[m][2].lower() or recs[m][1].lower()
+            match = [t for t in theirs if (orecs[t][2].lower() or orecs[t][1].lower()) == mname]
+            if not match and len(theirs) == 1 and len(mine) == 1:
+                match = theirs
+            for t in match:
+                own_ix = len(omasters)
+                tabs = [f"{other}|{lid:X}" for mi, lid in orecs[t][3][1:] if mi == own_ix]
+                if not tabs:
+                    continue
+                lines.append(f"; {other}: its {orecs[t][2] or orecs[t][1]} menu")
+                lines.append(f"filterByFormLists={name}|{m:X}:formsToAdd={','.join(tabs)}")
+                lines.append(f"filterByFormLists=Fallout4.esm|106DA2:formsToRemove={other}|{t:X}")
+                names = ", ".join(orecs[l][2] or orecs[l][1] if l in orecs else f"{other}|{l:X}"
+                                  for mi, l in orecs[t][3][1:] if mi == own_ix)
+                print(f"[plugin] menu hub: with {other} installed, its {names} "
+                      f"go into {recs[m][2] or recs[m][1]} and its own menu leaves the main menu (from {d})", flush=True)
+        if not any(other in ln for ln in lines if not ln.startswith(";")):
+            print(f"[plugin] !! Absorb menus from: {other} has no top-level menu named like this plugin's "
+                  f"({', '.join(recs[m][2] or recs[m][1] for m in mine)}) with tabs of its own in it")
+            return False
+    os.makedirs(ini_dir, exist_ok=True)
+    with open(hub, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    print(f"[plugin] menu hub ini: {hub}", flush=True)
+    return True
+
+
 def ini_name(cfg):
     """the RobCo Patcher ini of this project: <plugin>.ini, or, when it's added to an existing plugin
     other projects may share, <plugin>_<project>.ini so they don't overwrite each other's"""
@@ -1233,6 +1339,8 @@ def run(cfg, pdir, tools, script_only=False):
             os.replace(backup, live)
     merge_menus(MENUS_CACHE + ".new", MENUS_CACHE)
     if rc == 0 and not write_boat_catalog(cfg, result_path, out_data, name):
+        rc = 1
+    if rc == 0 and not write_menu_hub(cfg, pdir, out_data, name, data):
         rc = 1
     if rc == 0 and target:
         shutil.copy2(os.path.join(out_data, name), target)

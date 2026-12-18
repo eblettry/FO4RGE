@@ -204,6 +204,12 @@ SECTIONS = [
                "Furniture > Chairs, which holds objects, not submenus), FO4RGE turns the category into a menu "
                "of the same name holding the original category and your submenu. With Main menu picked, it's a "
                "new top-level menu, next to Structures and Decorations"),
+        F("plugin.absorb_menus", "Absorb menus from", width=40,
+          help="optional, to share a top-level menu between your mods: plugins of yours (comma-separated, e.g. "
+               "CommonwealthRIBsDriveable.esp) whose own top-level menu has the same name as this one's. When "
+               "players have both, their tabs move into this plugin's menu and their own copy leaves the main menu, "
+               "so there's one menu; each mod still works alone. FO4RGE reads them from your projects' builds (or "
+               "Data), so build those first, and update this mod when you add one"),
         F("plugin.tab.name", "Tab name", width=24,
           help="the name of FO4RGE's own tab, the category your objects show in, in the menu above (e.g. "
                "Chairz in Furniture: Furniture > Chairz > your objects). Empty = New submenu's name if it has one, "
