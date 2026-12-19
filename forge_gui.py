@@ -46,7 +46,7 @@ class T:
 
 MENUS = ["Decorations", "Furniture", "Structures", "Power", "Defense", "Resources", "Crafting"]
 BLENDS = ["", "none", "standard", "additive", "multiplicative"]
-TYPES = ["static", "container", "furniture", "bed", "light", "switch", "door", "boat", "vehicle", "helicopter"]
+TYPES = ["static", "container", "furniture", "bed", "light", "switch", "door", "boat", "vehicle", "helicopter", "plane"]
 
 SECTIONS = [
     ("Mod", "Name, version and what the mod page says.", [
@@ -305,8 +305,9 @@ SECTIONS = [
                    "Blender's Front view). Empty = found by itself: a boat's bow is away from a part named "
                    "Outboard, Motor or Engine; a vehicle's front is where parts named Front, Hood, Grille or "
                    "Headlight are (and Rear, Trunk, Exhaust aren't), else the side its steering wheel is on. "
-                   "A helicopter's nose is away from its tail (parts named Tail, or the tail rotor). "
-                   "The driver sits on an empty named Seat in your blend if there is one", types=["boat", "vehicle", "helicopter"]),
+                   "A helicopter's nose is away from its tail (parts named Tail, or the tail rotor); a plane's is where its "
+                   "cockpit is (parts named Canopy, Cockpit or HUD, or glass). "
+                   "The driver sits on an empty named Seat in your blend if there is one", types=["boat", "vehicle", "helicopter", "plane"]),
             F("length", "Length (m)", width=6,
               help="vehicles: how long it is in game, in metres (a car is 4 to 5); empty = its size in your "
                    "blend if that's a believable vehicle, else 4.5", types=["vehicle"]),
@@ -314,57 +315,62 @@ SECTIONS = [
               help="the fastest it goes, in km/h; empty = 50 for a boat (Fusion Vehicles' jet boat does 70, "
                    "the fishing boat 30), 110 for a vehicle (the sedan does 125), 100 for a helicopter (its boost; "
                    "it cruises at two thirds of it; the vertibird boosts to 113, the Ka-26 to 140; faster makes the "
-                   "game stutter as it streams the world in)", types=["boat", "vehicle", "helicopter"]),
+                   "game stutter as it streams the world in), 300 for a plane (Fusion Vehicles' jet does 500, the "
+                   "StingRay 200)", types=["boat", "vehicle", "helicopter", "plane"]),
+            F("stall_speed", "Stall speed (km/h)", width=7,
+              help="planes: below this speed it can't fly (it needs this much runway speed to take off, and drops "
+                   "out of the sky slower); empty = 40% of Top speed. Fusion Vehicles' jet: 180, the StingRay 90",
+              types=["plane"]),
             F("mass", "Mass (kg)", width=7,
               help="its weight in kilograms; empty = worked out from its size (a sedan is about 1800)",
-              types=["boat", "vehicle", "helicopter"]),
+              types=["boat", "vehicle", "helicopter", "plane"]),
             F("fuel", "Fuel", "choice", choices=["", "none", "coolant", "oil", "fusion_core"], width=9,
               help="what its engine burns (the player carries it); empty = coolant for a boat, fusion "
-                   "cores for a vehicle, as Fusion Vehicles' own; none = runs on nothing", types=["boat", "vehicle", "helicopter"]),
+                   "cores for a vehicle, as Fusion Vehicles' own; none = runs on nothing", types=["boat", "vehicle", "helicopter", "plane"]),
             F("followers", "Followers", width=4,
               help="how many followers (companions, Dogmeat) ride along; empty = boats: up to 4 standing on open "
                    "deck around the driver, vehicles: one beside the driver; 0 = none. Empties named "
                    "PassengerStand (on the deck) or Passenger (on a cushion) in Blender place them yourself",
-              types=["boat", "vehicle", "helicopter"]),
+              types=["boat", "vehicle", "helicopter", "plane"]),
             F("seat_up", "Seat up (cm)", width=4,
               help="Seat adjust: moves the driver up, in cm (negative = down); a helicopter's riders move with them. "
                    "Empty = helicopters -13 (a tight cockpit: heads clear the canopy), others 0",
-              types=["boat", "vehicle", "helicopter"]),
+              types=["boat", "vehicle", "helicopter", "plane"]),
             F("seat_right", "Seat right (cm)", width=4,
               help="Seat adjust: moves the driver right, in cm (negative = left)",
-              types=["boat", "vehicle", "helicopter"]),
+              types=["boat", "vehicle", "helicopter", "plane"]),
             F("seat_forward", "Seat forward (cm)", width=4,
               help="Seat adjust: moves the driver forward, in cm (negative = back)",
-              types=["boat", "vehicle", "helicopter"]),
+              types=["boat", "vehicle", "helicopter", "plane"]),
             F("weapon", "Weapon", "choice", choices=["", "unlimited", "none"], width=9,
               help="helicopters: the gun on the model (parts named Gun, Cannon or Turret; Barrel parts spin while it "
                    "fires) fires the vertibird's minigun where you aim, with 5mm rounds from your inventory. "
-                   "unlimited = no ammo needed; none = no gun", types=["helicopter"]),
+                   "unlimited = no ammo needed; none = no gun", types=["helicopter", "plane"]),
             F("health", "Health", width=5,
               help="how much damage the vehicle takes before it blows up. Empty = FO4RGE's: boats 1000, ground "
                    "vehicles 900, helicopters 1500 (Fusion Vehicles' APC has 3000, its tank 4000)",
-              types=["boat", "vehicle", "helicopter"]),
+              types=["boat", "vehicle", "helicopter", "plane"]),
             F("rounds", "Rounds", "choice", choices=["", "explosive", "bullets"], width=9,
               help="helicopters: what the gun fires. explosive (empty = this) = cannon rounds that burst where they "
-                   "hit, a few metres round; bullets = the vertibird minigun's plain 5mm", types=["helicopter"]),
+                   "hit, a few metres round; bullets = the vertibird minigun's plain 5mm", types=["helicopter", "plane"]),
             F("round_damage", "Round damage", width=4,
-              help="helicopters with explosive rounds: each burst's damage (empty = 30)", types=["helicopter"]),
+              help="helicopters with explosive rounds: each burst's damage (empty = 30)", types=["helicopter", "plane"]),
             F("missiles", "Missiles", "choice", choices=["", "none", "unlimited"], width=9,
               help="helicopters with missile pods (parts named Missile, Rocket, Hellfire or Pod, or empties named "
                    "Missile at each pod's mouth): the game's missile launcher fires from them, Q switches to it in "
                    "flight. Empty = on, using Missiles from your inventory; unlimited = no ammo needed; none = off",
-              types=["helicopter"]),
+              types=["helicopter", "plane"]),
             F("beam_reach", "Beam reach (m)", width=5,
               help="how far the headlight reaches, in metres; empty = the vanilla workshop spotlight's, about 15 m. "
                    "A longer reach also aims the beam further out, flatter. Try 40 to 60 for a boat",
-              types=["boat", "vehicle", "helicopter"]),
+              types=["boat", "vehicle", "helicopter", "plane"]),
             F("beam_angle", "Beam angle", width=4,
               help="how wide the headlight's cone is, in degrees; empty = vanilla, 70. Narrower (30 to 40) "
                    "looks like a searchlight",
-              types=["boat", "vehicle", "helicopter"]),
+              types=["boat", "vehicle", "helicopter", "plane"]),
             F("beam_brightness", "Beam brightness", width=4,
               help="how bright the headlight is, times the vanilla beam; empty = 1. Try 1.5 to 3 for a longer reach",
-              types=["boat", "vehicle", "helicopter"]),
+              types=["boat", "vehicle", "helicopter", "plane"]),
             F("hull_top", "Hull top (m)", width=6,
               help="boats: how high above the keel the hull's collision goes, in metres; empty = found by "
                    "itself, at the widest part of the hull (the gunwale or the tubes). Cabins, consoles and "
@@ -375,7 +381,7 @@ SECTIONS = [
              "switch = a wall power switch: wire it between a generator and what it powers; "
              "door = opens and closes (swinging, sliding, lifting or a garage door); "
              "boat = a boat you can drive; vehicle = a car or truck you can drive; helicopter = a helicopter you "
-             "can fly (all three need Fusion Vehicles)"),
+             "can fly; plane = a plane you can fly, with landing gear that folds away (all four need Fusion Vehicles)"),
     ]),
 ]
 

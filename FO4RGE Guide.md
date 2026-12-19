@@ -267,6 +267,20 @@ Glass: a material whose Alpha is turned down in Blender (no image) comes out as 
 
 Models made for renders or other games often have hundreds of thousands of faces. **Face budget** (Model section) thins the big parts until the whole model fits, and keeps the small ones whole. Left empty, a model over 300,000 triangles is thinned to 200,000. Set 0 to keep every face.
 
+### Planes
+
+Jets and propeller planes you fly with Fusion Vehicles' plane flight, as its jet and Stingray. Pick the type **plane**. FO4RGE sets up:
+
+- **The nose:** found from the canopy (parts or materials named *Canopy*, *Cockpit*, *HUD*, *Windscreen*, *Nose*, or the glass). **Front** sets it yourself.
+- **Landing gear:** parts named *Gear*, *Landing* or *Undercarriage*. The gear itself goes in node `GearDown`, which hides once the gear is up; gear doors (those also named *Door*, *Off*, *Closed*, *Bay* or *Up*) go in `GearDoors`, shown only once the gear is up. Fusion Vehicles raises and lowers it by itself with height and speed. A model with the gear down and the closed doors as separate parts (as most do) works as it is.
+- **Where it stands:** a wheel node on each gear leg, found from the gear's lowest points: the front one steers, the back ones brake. A model with fewer than three legs gets four corner nodes instead, as a helicopter.
+- **The collision:** one convex hull of the body above the gear, so it rolls on its wheels.
+- **The seat:** an empty named **Seat** on the cushion, or found under the canopy on the centreline (the rearmost seat, for a two-seater). No follower seats unless you add **Passenger** empties.
+- **Afterburner flames:** from empties named *Nozzle* or *Exhaust* at each nozzle, or found at the back of the body (two side by side, or one in the middle).
+- **Stick, gun, missiles, headlight, glass, Health, Seat adjust:** as for helicopters.
+
+Settings: **Top speed** (empty = 300 km/h; the game stutters above about 300 as it streams the world in), **Stall speed** (below it the plane can't stay up; empty = 40% of Top speed), **Mass** (empty = about 400 kg per metre of length, at least 1500), **Fuel** (coolant by default). Ailerons, flaps, elevators and rudders don't move yet.
+
 ## 8. Doors
 
 Set **Type** to `door` and choose how it opens in **Opens by**.

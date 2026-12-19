@@ -20,7 +20,7 @@ def q(s):
     return "'" + str(s).replace("'", "''") + "'"
 
 
-SIGS = {"static": "STAT", "container": "CONT", "furniture": "FURN", "bed": "FURN", "light": "LIGH", "switch": "ACTI", "door": "DOOR", "boat": "FURN", "vehicle": "FURN", "helicopter": "FURN"}
+SIGS = {"static": "STAT", "container": "CONT", "furniture": "FURN", "bed": "FURN", "light": "LIGH", "switch": "ACTI", "door": "DOOR", "boat": "FURN", "vehicle": "FURN", "helicopter": "FURN", "plane": "FURN"}
 LIGHT_COLOURS = {"warm": (255, 210, 160), "white": (255, 250, 240), "cool": (205, 225, 255),
                  "yellow": (255, 230, 120), "red": (255, 60, 40), "green": (90, 255, 110), "blue": (90, 140, 255)}
 
@@ -353,6 +353,69 @@ def paint_jobs(ob, ids, skins, pc, plugin_name):
     return []
 
 
+def aircraft_extras(v, ob, m, plugin_name, ids, kind):
+    """what helicopters and planes share: the stick in the pilot's hands, the gun, missiles, the headlight,
+    seats and fuel"""
+    fuel = str(ob.get("fuel", "") or "").strip().lower()
+    wpn = str(ob.get("weapon", "") or "").strip().lower()
+    if m.get("stick"):
+        v["rider"] = {"steering": m["stick"]}
+    wpn = str(ob.get("weapon", "") or "").strip().lower()
+    if m.get("gun") and wpn != "none":
+        # the vertibird's minigun, from the model's gun: it aims with the camera (GunAim), its barrels spin
+        # while it fires (GunSpin)
+        if m["gun"].get("fixed"):
+            # two guns, one each side, fixed forward: they fire in turn toward where you look, a few degrees at most
+            # from straight ahead, so the rounds stay clear of the helicopter
+            muz, gname, aim = m["gun"]["muzzles"], "Miniguns", {"yaw_deg": 4.0, "pitch_deg": [-20.0, 6.0]}
+        else:
+            mz = {"node": m["gun"]["muzzle"], "aims": m["gun"]["aims"]}
+            if m["gun"].get("spins"):
+                mz["spins"] = m["gun"]["spins"]
+            muz, gname, aim = [mz], "Nose gun", {"yaw_deg": 110.0, "pitch_deg": [-60.0, 15.0]}
+        v["weapons"] = [{"weapon": "Fallout4.esm|064B87", "name": gname, "muzzles": muz,
+                         "fire_sndr": "Fallout4.esm|0B21DA", "aim": aim,
+                         "shots_per_charge": 120, "recharge_seconds": 8.0}]
+        if wpn != "unlimited":
+            v["weapons"][0]["ammo"] = "Fallout4.esm|01F66C"
+        rid = ids.get(("PROJ", ob["static"] + "_Round"))
+        if rid:
+            # explosive rounds (Rounds): a 20 mm cannon's pace, each round bursting where it hits
+            v["weapons"][0].update({"name": "Cannons" if m["gun"].get("fixed") else "Nose cannon", "projectile": f"{plugin_name}|{rid}",
+                                    "shot_seconds": 0.15, "shots_per_charge": 60})
+    ms = str(ob.get("missiles", "") or "").strip().lower()
+    if m.get("missiles") and ms not in ("no", "none", "off", "0"):
+        # missiles from the pods: the game's missile launcher, fired from each pod in turn, a few at a time;
+        # Q switches to them in flight. They take Missiles from your inventory unless Missiles is 'unlimited'
+        mw, ma = ids.get(("VWEAP", "missile")), ids.get(("VAMMO", "missile"))
+        if mw:
+            msl = {"weapon": mw, "name": "Missiles", "muzzles": [{"node": n_} for n_ in m["missiles"]],
+                   # fixed: straight along the nose, never turned toward the crosshair (a wing muzzle turned in
+                   # toward a point on or near the helicopter fires its missile into it)
+                   "aim": {"yaw_deg": 0.0, "pitch_deg": [0.0, 0.0]},
+                   "shots_per_charge": max(2, 2 * len(m["missiles"])), "recharge_seconds": 12.0, "shot_seconds": 0.5}
+            if ma and ms != "unlimited":
+                msl["ammo"] = ma
+            pid = ids.get(("PROJ", ob["static"] + "_Missile"))
+            if pid:   # its own faster missile, so a turning helicopter doesn't catch it
+                msl["projectile"] = f"{plugin_name}|{pid}"
+            v.setdefault("weapons", []).append(msl)
+        else:
+            print(f"[plugin] !! {kind} {ob['static']}: the missile launcher wasn't found, so no missiles")
+    if wpn not in ("", "none") and not m.get("gun"):
+        print(f"[plugin] !! {kind} {ob['static']}: Weapon is {wpn}, but the model has no gun (name its parts Gun, "
+              "Cannon or Turret, the barrels Barrel, and build the Model step again)")
+    if m.get("lamps"):
+        v["fx"] = {"headlight": "Fallout4.esm|22B18F", "lamps": {"at": m["lamps"]}}
+    v["seats"] = [{"offset": [0.0, 0.0, 0.0]}] + m.get("followers", [])
+    if fuel == "none":
+        v["fuel"] = False
+    else:
+        v["fuel_type"] = FUEL.get(fuel, "coolant")
+        v["fuel_rate"] = 1.5
+    return v
+
+
 def heli_entry(ob, m, plugin_name, ids, skins, pc):
     """a helicopter's catalog entry, after Fusion Vehicles' own Ka-26: rotor flight (cruise, boost, climb,
     sink, turn), its rotors spinning, wheel nodes where it stands, the vertibird's sounds, physics scaled
@@ -403,61 +466,7 @@ def heli_entry(ob, m, plugin_name, ids, skins, pc):
         print(f"[plugin] !! helicopter {ob['static']}: no rotor in the model (name its parts Rotor, Prop or Blade "
               "and build the Model step again)")
         return None
-    if m.get("stick"):
-        v["rider"] = {"steering": m["stick"]}
-    wpn = str(ob.get("weapon", "") or "").strip().lower()
-    if m.get("gun") and wpn != "none":
-        # the vertibird's minigun, from the model's gun: it aims with the camera (GunAim), its barrels spin
-        # while it fires (GunSpin)
-        if m["gun"].get("fixed"):
-            # two guns, one each side, fixed forward: they fire in turn toward where you look, a few degrees at most
-            # from straight ahead, so the rounds stay clear of the helicopter
-            muz, gname, aim = m["gun"]["muzzles"], "Miniguns", {"yaw_deg": 4.0, "pitch_deg": [-20.0, 6.0]}
-        else:
-            mz = {"node": m["gun"]["muzzle"], "aims": m["gun"]["aims"]}
-            if m["gun"].get("spins"):
-                mz["spins"] = m["gun"]["spins"]
-            muz, gname, aim = [mz], "Nose gun", {"yaw_deg": 110.0, "pitch_deg": [-60.0, 15.0]}
-        v["weapons"] = [{"weapon": "Fallout4.esm|064B87", "name": gname, "muzzles": muz,
-                         "fire_sndr": "Fallout4.esm|0B21DA", "aim": aim,
-                         "shots_per_charge": 120, "recharge_seconds": 8.0}]
-        if wpn != "unlimited":
-            v["weapons"][0]["ammo"] = "Fallout4.esm|01F66C"
-        rid = ids.get(("PROJ", ob["static"] + "_Round"))
-        if rid:
-            # explosive rounds (Rounds): a 20 mm cannon's pace, each round bursting where it hits
-            v["weapons"][0].update({"name": "Cannons" if m["gun"].get("fixed") else "Nose cannon", "projectile": f"{plugin_name}|{rid}",
-                                    "shot_seconds": 0.15, "shots_per_charge": 60})
-    ms = str(ob.get("missiles", "") or "").strip().lower()
-    if m.get("missiles") and ms not in ("no", "none", "off", "0"):
-        # missiles from the pods: the game's missile launcher, fired from each pod in turn, a few at a time;
-        # Q switches to them in flight. They take Missiles from your inventory unless Missiles is 'unlimited'
-        mw, ma = ids.get(("VWEAP", "missile")), ids.get(("VAMMO", "missile"))
-        if mw:
-            msl = {"weapon": mw, "name": "Missiles", "muzzles": [{"node": n_} for n_ in m["missiles"]],
-                   # fixed: straight along the nose, never turned toward the crosshair (a wing muzzle turned in
-                   # toward a point on or near the helicopter fires its missile into it)
-                   "aim": {"yaw_deg": 0.0, "pitch_deg": [0.0, 0.0]},
-                   "shots_per_charge": max(2, 2 * len(m["missiles"])), "recharge_seconds": 12.0, "shot_seconds": 0.5}
-            if ma and ms != "unlimited":
-                msl["ammo"] = ma
-            pid = ids.get(("PROJ", ob["static"] + "_Missile"))
-            if pid:   # its own faster missile, so a turning helicopter doesn't catch it
-                msl["projectile"] = f"{plugin_name}|{pid}"
-            v.setdefault("weapons", []).append(msl)
-        else:
-            print(f"[plugin] !! helicopter {ob['static']}: the missile launcher wasn't found, so no missiles")
-    if wpn not in ("", "none") and not m.get("gun"):
-        print(f"[plugin] !! helicopter {ob['static']}: Weapon is {wpn}, but the model has no gun (name its parts Gun, "
-              "Cannon or Turret, the barrels Barrel, and build the Model step again)")
-    if m.get("lamps"):
-        v["fx"] = {"headlight": "Fallout4.esm|22B18F", "lamps": {"at": m["lamps"]}}
-    v["seats"] = [{"offset": [0.0, 0.0, 0.0]}] + m.get("followers", [])
-    if fuel == "none":
-        v["fuel"] = False
-    else:
-        v["fuel_type"] = FUEL.get(fuel, "coolant")
-        v["fuel_rate"] = 1.5
+    aircraft_extras(v, ob, m, plugin_name, ids, "helicopter")
     paints = paint_jobs(ob, ids, skins, pc, plugin_name)
     if paints:
         v["paints"] = paints
@@ -467,6 +476,85 @@ def heli_entry(ob, m, plugin_name, ids, skins, pc):
              + (" firing explosive rounds" if v["weapons"][0].get("projectile") else "") + ", " if v.get("weapons") and m.get("gun") else "")
           + (f"missiles from {len(m['missiles'])} pod(s) (Q switches), " if any(w_.get("name") == "Missiles" for w_ in v.get("weapons", [])) else "")
           + f"fuel {v.get('fuel_type', 'none')}" + (f", {len(paints) - 1} paint job(s) from your skins" if paints else ""))
+    return v
+
+
+def plane_entry(ob, m, plugin_name, ids, skins, pc):
+    """a plane's catalog entry, after Fusion Vehicles' own jet: fixed-wing flight (stall and top speed), the
+    landing gear folding away, wheels under it (the front one steers), jet flames at the exhaust, the jet's
+    sounds, physics scaled to its weight"""
+    try:
+        top = float(ob.get("top_speed") or 300)
+        stall = float(ob.get("stall_speed") or 0) or round(0.4 * top)
+        mass = float(ob.get("mass") or 0)
+    except ValueError:
+        print(f"[plugin] !! plane {ob['static']}: Top speed, Stall speed and Mass must be numbers")
+        return None
+    if stall >= top:
+        print(f"[plugin] !! plane {ob['static']}: Stall speed ({stall:.0f}) must be under Top speed ({top:.0f})")
+        return None
+    L_m = 2 * m["half_length"] / 70
+    if mass <= 0:                          # about 400 kg a metre of length (Fusion Vehicles' jet: 6000 kg)
+        mass = round(max(1500.0, 400.0 * L_m), -1)
+    k = mass / 6000.0
+    whs = m["wheels"]
+    main = [w for w in whs if w.get("handbrake")] or whs
+    wr = round(sum(w.get("radius", 0.35) for w in main) / len(main), 3)
+    ww = round(sum(w.get("width", 0.2) for w in main) / len(main), 3)
+    plane = {"flight": {"stall_kmh": round(stall), "top_speed_kmh": round(top), "thrust": 14.0,
+                        "roll_deg_per_s": 120.0, "pitch_deg_per_s": 60.0}}
+    if m.get("gear"):
+        plane["gear"] = {"seconds": 3.0, "parts": [dict({"node": g["node"]}, **({"closes": True} if g.get("closes") else {}))
+                                                    for g in m["gear"]]}
+    if m.get("nozzles"):
+        plane["flames"] = {"model": "Effects\\Rocket01Projectile.nif", "node": "RocketFire01", "size": 5.0,
+                           "nozzles": m["nozzles"]}
+    wheels = []
+    for w in whs:
+        e = {"node": w["node"], "axle": w["axle"]}
+        if w.get("steers"):
+            e["steers"] = True
+        if w.get("handbrake"):
+            e["handbrake"] = True
+        if w.get("radius") and abs(w["radius"] - wr) > 0.02:
+            e.update(radius=w["radius"], width=w.get("width", ww))
+        wheels.append(e)
+    v = {"editor_id": ob["static"], "build_class": "advanced_aircraft", "health": 1500,
+         "explosion": "Fallout4.esm|023D3B", "trunk": 10, "chase_distance": round(max(1200.0, 70.0 * L_m * 1.1), -1),
+         "plane": plane,
+         "sounds": {"engine_start": {"start_sndr": "B21_Vehicles.esp|0008C9", "loops_after": 6.5},
+                    "idle": {"start_sndr": "B21_Vehicles.esp|0008CB", "rtpc": "throttle", "pitch": [1.0, 1.2]},
+                    "motor": {"start_sndr": "B21_Vehicles.esp|0008CC", "stop_sndr": "B21_Vehicles.esp|0008CA",
+                              "rtpc": "throttle", "pitch": [0.9, 1.25]},
+                    "jet": {"start_sndr": "Fallout4.esm|0528EC", "rtpc": "throttle", "pitch": [0.9, 1.1],
+                            "throttle_db": [60.0, 0.0]},
+                    "headlight_on": {"start_sndr": "Fallout4.esm|0481C0"},
+                    "headlight_off": {"start_sndr": "Fallout4.esm|0481C1"}},
+         "wheels": wheels,
+         "physics": {"chassis": {"mass": mass, "unit_inertia_yaw": round(10.0 * max(0.5, k ** 0.5), 1),
+                                 "unit_inertia_roll": round(6.0 * max(0.5, k ** 0.5), 1),
+                                 "unit_inertia_pitch": round(10.0 * max(0.5, k ** 0.5), 1)},
+                     "driver_input": {"steer_seconds": 0.4, "auto_reverse": False},
+                     "steering": {"max_steering_angle_deg": 40.0, "max_speed_full_steering_angle_kmh": 30.0},
+                     "engine": {"resistance_factor_at_min_rpm": 0.0, "resistance_factor_at_opt_rpm": 0.0,
+                                "resistance_factor_at_max_rpm": 0.0},
+                     "transmission": {"gear_ratios": [1.0], "top_speed_kmh": 200.0},
+                     "brake": {"max_braking_torque": round(8000.0 * k)},
+                     "wheel": {"radius": wr, "width": ww, "mass": 30.0, "friction": 1.2},
+                     "suspension": {"suspension_length": 0.3, "suspension_sag": 0.08, "suspension_strength": 40.0,
+                                    "damping_compression": 3.0, "damping_relaxation": 2.0},
+                     "aerodynamics": {"drag_coefficient": 0.0, "lift_coefficient": 0.0, "extra_gravity": [0.0, 0.0, 0.0]},
+                     "velocity_damper": {"normal_spin_damping": 0.0, "collision_threshold": 100.0}}}
+    aircraft_extras(v, ob, m, plugin_name, ids, "plane")
+    paints = paint_jobs(ob, ids, skins, pc, plugin_name)
+    if paints:
+        v["paints"] = paints
+    print(f"[plugin] plane {ob['static']}: {L_m:.1f} m long, {mass:.0f} kg, stall {stall:.0f} / top {top:.0f} km/h, "
+          f"{len(wheels)} wheels" + (", landing gear that folds away" if m.get("gear") else "")
+          + (f", {len(m['nozzles'])} jet flame(s)" if m.get("nozzles") else "")
+          + f", {len(v['seats']) - 1} follower seat(s)"
+          + (f", {', '.join(w_['name'].lower() for w_ in v['weapons'])}" if v.get("weapons") else "")
+          + f", fuel {v.get('fuel_type', 'none')}" + (f", {len(paints) - 1} paint job(s) from your skins" if paints else ""))
     return v
 
 
@@ -565,7 +653,7 @@ def write_boat_catalog(cfg, result_path, out_data, plugin_name):
     """the catalog that makes this project's boats drivable with Fusion Vehicles
     (github.com/Bryant-21/b21_vehicles): one entry per boat, keyed by its furniture record"""
     pc = cfg["plugin"]
-    boats = [ob for ob in pc.get("objects", []) if ob.get("type") in ("boat", "vehicle", "helicopter")]
+    boats = [ob for ob in pc.get("objects", []) if ob.get("type") in ("boat", "vehicle", "helicopter", "plane")]
     cdir = os.path.join(out_data, "F4SE", "Plugins", "B21_Vehicles")
     cpath = os.path.join(cdir, boat_catalog_name(cfg))
     if not boats:
@@ -598,6 +686,13 @@ def write_boat_catalog(cfg, result_path, out_data, plugin_name):
         except ValueError:
             print(f"[plugin] !! boat {ob['static']}: Top speed and Mass must be numbers")
             return False
+        if ob.get("type") == "plane" or m.get("plane"):
+            v = plane_entry(ob, m, plugin_name, ids, skins, pc)
+            if v is None:
+                return False
+            set_beam(v, ob, ids, plugin_name)
+            vehicles[f"{plugin_name}|{fid}"] = with_health(v, ob)
+            continue
         if ob.get("type") == "helicopter" or m.get("heli"):
             v = heli_entry(ob, m, plugin_name, ids, skins, pc)
             if v is None:
@@ -754,7 +849,7 @@ def generate(cfg, pdir, result_path, ini_dir):
         if resource:
             L.append(f"    MakeResource({q(ob['static'])}, {q(ob['name'])}, {q(ob['model'])}, {q(swap)}, "
                      f"{q(ob.get('template', ''))}, {'True' if b else 'False'}, {bargs});")
-        elif kind in ("furniture", "bed", "boat", "vehicle", "helicopter"):
+        elif kind in ("furniture", "bed", "boat", "vehicle", "helicopter", "plane"):
             mk = ob["model"].replace("/", "\\").lower()
             for x, y, z, h in seats.get(mk, []):
                 if kind == "bed" and mk in seats.get("_auto", []):
@@ -762,13 +857,13 @@ def generate(cfg, pdir, result_path, ini_dir):
                 L.append(f"    SeatAdd({round(x * 100)}, {round(y * 100)}, {round(z * 100)}, {round(h * 10000)});")
             # a boat (Fusion Vehicles) is a chair to the game: a copy of the vanilla single-seat chair
             # NpcChairAirplaneSit01, as its guide says, gettable from every side (marker type 3)
-            tmpl = ob.get("template", "") or ("NpcChairAirplaneSit01" if kind in ("boat", "vehicle", "helicopter") else "")
+            tmpl = ob.get("template", "") or ("NpcChairAirplaneSit01" if kind in ("boat", "vehicle", "helicopter", "plane") else "")
             L.append(f"    MakeFurniture({q(ob['static'])}, {q(ob['name'])}, {q(ob['model'])}, {q(swap)}, "
                      f"{q(tmpl)}, {'True' if b else 'False'}, {bargs}, "
-                     f"{2 if kind == 'bed' else 3 if kind in ('boat', 'vehicle', 'helicopter') else 1});")
-            if kind in ("boat", "vehicle", "helicopter"):
+                     f"{2 if kind == 'bed' else 3 if kind in ('boat', 'vehicle', 'helicopter', 'plane') else 1});")
+            if kind in ("boat", "vehicle", "helicopter", "plane"):
                 L.append(f"    SayID('FURN', {q(ob['static'])});")
-                if kind == "helicopter" and str(ob.get("weapon", "") or "").strip().lower() != "none" \
+                if kind in ("helicopter", "plane") and str(ob.get("weapon", "") or "").strip().lower() != "none" \
                         and str(ob.get("rounds", "") or "").strip().lower() != "bullets":
                     try:
                         dmg = int(float(ob.get("round_damage") or 30))
@@ -776,7 +871,7 @@ def generate(cfg, pdir, result_path, ini_dir):
                         dmg = 30
                     L.append(f"    MakeRound({q(ob['static'] + '_Round')}, {dmg}, 120);")
                     L.append(f"    SayID('PROJ', {q(ob['static'] + '_Round')});")
-                if kind == "helicopter" and str(ob.get("missiles", "") or "").strip().lower() not in ("no", "none", "off", "0") \
+                if kind in ("helicopter", "plane") and str(ob.get("missiles", "") or "").strip().lower() not in ("no", "none", "off", "0") \
                         and f"    SayMissiles({q(ob['static'] + '_Missile')});" not in L:
                     L.append(f"    SayMissiles({q(ob['static'] + '_Missile')});")
                 ba = beam_args(ob)
