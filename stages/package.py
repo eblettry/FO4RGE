@@ -446,7 +446,17 @@ def run(cfg, pdir, tools):
                 z.writestr(arc[k], over[k][1])
             else:
                 z.write(full, arc[k])
-    os.replace(tmp, zpath)
+    try:
+        os.replace(tmp, zpath)
+    except PermissionError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        print(f"[package] !! couldn't replace {zpath}: another program has it open (Vortex, MO2, 7-Zip, an Explorer "
+              "preview, or an upload in your browser). Close it, or remove the mod from your mod manager's downloads, "
+              "and run Package again")
+        return 1
     # saves remember objects by the plugin's file name: a release under another name than the last one
     # is a different mod to a save that used the old one
     if plug:
