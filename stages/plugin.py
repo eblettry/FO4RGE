@@ -360,6 +360,10 @@ def aircraft_extras(v, ob, m, plugin_name, ids, kind):
     wpn = str(ob.get("weapon", "") or "").strip().lower()
     if m.get("stick"):
         v["rider"] = {"steering": m["stick"]}
+        if kind == "plane":
+            # a jet pulls several g in a loop or a hard bank: at the default 10 degrees a g the pilot
+            # folds over the stick; 2 keeps them in the seat, still leaning a little into the turns
+            v["rider"]["lean_deg_per_g"] = 2.0
     wpn = str(ob.get("weapon", "") or "").strip().lower()
     if m.get("gun") and wpn != "none":
         # the vertibird's minigun, from the model's gun: it aims with the camera (GunAim), its barrels spin
