@@ -550,6 +550,10 @@ def plane_entry(ob, m, plugin_name, ids, skins, pc):
                      "aerodynamics": {"drag_coefficient": 0.0, "lift_coefficient": 0.0, "extra_gravity": [0.0, 0.0, 0.0]},
                      "velocity_damper": {"normal_spin_damping": 0.0, "collision_threshold": 100.0}}}
     aircraft_extras(v, ob, m, plugin_name, ids, "plane")
+    # chase view only, as Fusion Vehicles' own jet and Stingray: the game's first-person camera can't roll, so in
+    # a bank or a loop the view swings out of the cockpit. First person = yes keeps it
+    if str(ob.get("first_person", "") or "").strip().lower() not in ("yes", "true", "1", "on"):
+        v["first_person"] = False
     paints = paint_jobs(ob, ids, skins, pc, plugin_name)
     if paints:
         v["paints"] = paints
@@ -867,7 +871,14 @@ def generate(cfg, pdir, result_path, ini_dir):
                      f"{2 if kind == 'bed' else 3 if kind in ('boat', 'vehicle', 'helicopter', 'plane') else 1});")
             if kind in ("boat", "vehicle", "helicopter", "plane"):
                 L.append(f"    SayID('FURN', {q(ob['static'])});")
-                if kind in ("helicopter", "plane") and str(ob.get("weapon", "") or "").strip().lower() != "none" \
+                # what the Model step found on it: no round or missile records for an aircraft with no gun or pods
+                try:
+                    with open(os.path.join(cfg["_build"], "_work", "forge_boat.json")) as f_:
+                        am_ = json.load(f_).get(ob["model"].replace("/", "\\").lower())
+                except (OSError, ValueError, KeyError):
+                    am_ = None
+                if kind in ("helicopter", "plane") and (am_ is None or am_.get("gun")) \
+                        and str(ob.get("weapon", "") or "").strip().lower() != "none" \
                         and str(ob.get("rounds", "") or "").strip().lower() != "bullets":
                     try:
                         dmg = int(float(ob.get("round_damage") or 30))
@@ -875,7 +886,8 @@ def generate(cfg, pdir, result_path, ini_dir):
                         dmg = 30
                     L.append(f"    MakeRound({q(ob['static'] + '_Round')}, {dmg}, 120);")
                     L.append(f"    SayID('PROJ', {q(ob['static'] + '_Round')});")
-                if kind in ("helicopter", "plane") and str(ob.get("missiles", "") or "").strip().lower() not in ("no", "none", "off", "0") \
+                if kind in ("helicopter", "plane") and (am_ is None or am_.get("missiles")) \
+                        and str(ob.get("missiles", "") or "").strip().lower() not in ("no", "none", "off", "0") \
                         and f"    SayMissiles({q(ob['static'] + '_Missile')});" not in L:
                     L.append(f"    SayMissiles({q(ob['static'] + '_Missile')});")
                 ba = beam_args(ob)

@@ -281,7 +281,9 @@ Jets and propeller planes you fly with Fusion Vehicles' plane flight, as its jet
 
 Settings: **Top speed** (empty = 300 km/h; the game stutters above about 300 as it streams the world in), **Stall speed** (below it the plane can't stay up; empty = 40% of Top speed), **Mass** (empty = about 400 kg per metre of length, at least 1500), **Fuel** (coolant by default). Ailerons, flaps, elevators and rudders don't move yet.
 
-First person: if the view swings outside the cockpit as you roll, or ends up under the plane in a loop, turn off **Smooth first-person camera** in Fusion Vehicles' settings (pause menu, FUSION SETTINGS, Vehicles). It lets the camera catch up with the plane's tilt a moment late, which a car never notices but a rolling jet does. **First-person head sway** there also tips your head with the g-forces.
+First person: planes fly from the chase view only (V does nothing), as Fusion Vehicles' own jet and Stingray. The game's first-person camera can't roll, so in a bank or a loop the view swings out of the cockpit, whatever the settings. **First person** = `yes` allows it anyway.
+
+Weapons: an aircraft with no gun or pods gets no cannon round or missile records in its plugin.
 
 ## 8. Doors
 

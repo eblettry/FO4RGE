@@ -321,6 +321,10 @@ SECTIONS = [
               help="planes: below this speed it can't fly (it needs this much runway speed to take off, and drops "
                    "out of the sky slower); empty = 40% of Top speed. Fusion Vehicles' jet: 180, the StingRay 90",
               types=["plane"]),
+            F("first_person", "First person", "choice", choices=["", "yes"], width=6,
+              help="planes fly from the chase view only, as Fusion Vehicles' own jets: the game's first-person "
+                   "camera can't roll, so in a bank or a loop the view swings out of the cockpit. yes = allow "
+                   "first person anyway", types=["plane"]),
             F("mass", "Mass (kg)", width=7,
               help="its weight in kilograms; empty = worked out from its size (a sedan is about 1800)",
               types=["boat", "vehicle", "helicopter", "plane"]),
