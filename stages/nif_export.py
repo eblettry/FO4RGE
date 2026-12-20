@@ -2462,7 +2462,25 @@ if BOATS and pts:
         log(f"plane: jet flames at {how_}: " + "; ".join(', '.join(f'{c:.1f}' for c in n_) for n_ in nozzles)
             + ". Empties named Nozzle at each exhaust place them yourself")
     if HELI and not stick:
-        log(f"{VK}: no part named Stick or Cyclic: the pilot's hands stay where the sitting animation puts them")
+        # no stick part (merged into the cockpit, as most models have it): an empty Stick node between the
+        # pilot's knees all the same. Fusion Vehicles poses the pilot (hands on the controls, leaning and
+        # tilting with the airframe) only when there's a stick; without one they sit bolt upright as it banks
+        cush_ = seat[2] + SIT_DROP
+        piv_ = (round(seat[0], 1), round(seat[1] + 28.0, 1), round(cush_ - 10.0, 1))
+        node_ = objs.get("Stick")
+        if node_ is not None:
+            objs.remove(node_)
+        node_ = objs.new("Stick", None)
+        bpy.context.scene.collection.objects.link(node_)
+        node_.parent = root
+        node_.location = piv_
+        boat_objs.append(node_)
+        stick = dict(node="Stick", axis=[0.0, 1.0, 0.0], turn_deg=10.0, pitch_deg=10.0,
+                     left_hand=[-1.5, 0.0, 18.0], right_hand=[0.0, 0.0, 27.6],
+                     left_grip=[0.0, 0.0, -1.0], right_grip=[0.0, 0.0, -1.0], grip_radius=1.5)
+        log(f"{VK}: no part named Stick or Cyclic: an empty Stick node between the pilot's knees at "
+            f"{', '.join(f'{c:.1f}' for c in piv_)}, the hands on it, so the pilot tilts with the {VK}. "
+            "Name the stick Stick to use the real one")
     if props:
         push = [round(sum(p["pivot"][i] for p in props) / len(props), 1) for i in range(3)]
     else:
@@ -3502,7 +3520,9 @@ if BOATS:
                 + [p["node"] for p in _bi.get("rotors", [])] + ([_bi["stick"]["node"]] if _bi.get("stick") else []) \
                 + ([_bi["gun"]["spins"]] if _bi.get("gun", {}).get("spins") else []):
             _no = objs.get(_nn)
-            if _no is None or not [c for c in _no.children if c.type == "MESH"]:
+            if _no is None or (not [c for c in _no.children if c.type == "MESH"]
+                               and not (_bi.get("stick") and _nn == _bi["stick"]["node"])):
+                # (a stick may be an empty node: FO4RGE's own when the model has no stick part)
                 fail(f"{VK}: node {_nn} missing in the nif, or nothing under it")
         if _bi.get("rotors"):
             log(f"{VK}: rotor nodes {', '.join(p['node'] for p in _bi['rotors'])} in the nif, with their blades under them")
