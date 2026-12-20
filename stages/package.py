@@ -446,9 +446,15 @@ def run(cfg, pdir, tools):
                 z.writestr(arc[k], over[k][1])
             else:
                 z.write(full, arc[k])
-    try:
-        os.replace(tmp, zpath)
-    except PermissionError:
+    import time
+    for wait in (0.5, 1, 2, 3, 0):          # a virus scanner or a mod manager's file watcher locks a zip for a moment
+        try:
+            os.replace(tmp, zpath)
+            break
+        except PermissionError:
+            if wait:
+                time.sleep(wait)
+    else:
         try:
             os.remove(tmp)
         except OSError:
