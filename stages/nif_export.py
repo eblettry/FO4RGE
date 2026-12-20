@@ -1628,7 +1628,8 @@ elif furn:
     fail("furniture: nothing to put seats on")
 def _seat_adjust():
     """Seat adjust (cm): up, right, forward (negative = down, left, back) -> game units.
-    Empty up: helicopters -13 cm (tight cockpits: the head clears the canopy), others 0"""
+    Empty up: helicopters -13 cm (tight cockpits: the head clears the canopy), planes -20 cm
+    (a fighter's seat is reclined deep under the canopy), others 0"""
     b = BOATS[0] if BOATS else {}
 
     def cm(key, default):
@@ -1637,7 +1638,7 @@ def _seat_adjust():
             return float(v) if str(v).strip() != "" else default
         except ValueError:
             return default
-    up_default = -float(b["seat_lower"]) if str(b.get("seat_lower", "")).strip() not in ("",) else (-13.0 if HELI and not PLANE else 0.0)
+    up_default = -float(b["seat_lower"]) if str(b.get("seat_lower", "")).strip() not in ("",) else (-20.0 if PLANE else -13.0 if HELI else 0.0)
     return tuple(cm(k, d) / 100 * 70 for k, d in (("seat_right", 0.0), ("seat_forward", 0.0), ("seat_up", up_default)))
 
 
@@ -2032,7 +2033,8 @@ if BOATS and pts:
         _words = [f"{abs(v) / 70 * 100:.0f} cm {(pos if v > 0 else neg)}" for v, pos, neg in
                   zip((SEAT_ADJ[2], SEAT_ADJ[0], SEAT_ADJ[1]), ("up", "right", "forward"), ("down", "left", "back")) if v]
         log(f"{VK}: seat moved {', '.join(_words)} (Seat adjust"
-            + ("; a helicopter's tight cockpit: 13 cm down, so heads clear the canopy" if HELI and not PLANE and
+            + (("; a plane's cockpit: 20 cm down, deep under the canopy" if PLANE else
+                "; a helicopter's tight cockpit: 13 cm down, so heads clear the canopy") if HELI and
                str((BOATS[0] if BOATS else {}).get("seat_up", "")).strip() == "" else "") + ")")
     markers = [(seat[0], seat[1], seat[2], 0.0)]          # facing the bow
     bdir = os.path.join(BUILD, "_work")
