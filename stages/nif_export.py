@@ -447,6 +447,8 @@ def _glass_why(sh, bgsm, tex, src_mat):
     if pb is not None and not pb.inputs["Alpha"].is_linked and pb.inputs["Alpha"].default_value < 0.95:
         return f"the blend's material is see-through ({max(0.27, pb.inputs['Alpha'].default_value):.0%} opaque in game)"
     return None
+# Bay doors = missiles: the weapons bay opens with the missiles (Fusion Vehicles' weapon 'opens'), not with the gear
+BAY_WITH_MISSILES = str((BOATS[0] if BOATS else {}).get("bay_doors", "") or "").strip().lower() == "missiles"
 
 
 GLASS_SHAPES = set()                           # shapes exported as effect-shader glass (.bgem)
@@ -969,7 +971,7 @@ def _boat_part(o, src_name=None):
                 bp_ = BOAT_PARTS.setdefault(pid, dict(kind="baydoor", src=[], pts=[], pivot=(0.0, 0.0, 0.0)))
                 bp_["src"].append(sn)
                 bp_["pts"].extend(ws_)
-            elif ws_:
+            elif ws_ and not BAY_WITH_MISSILES:     # with doors that open on the missiles it's seen in flight too
                 o["forge_moving"] = 401
                 BOAT_PARTS.setdefault(401, dict(kind="gear", doors=False, src=[], pivot=(0.0, 0.0, 0.0)))["src"].append(sn)
             return
@@ -2502,10 +2504,12 @@ if BOATS and pts:
             node, vs = _part_node(nm, pid, piv_)
             if node is not None:
                 q_ = [0.0, round(math.sin(th_ / 2), 5), 0.0, round(math.cos(th_ / 2), 5)]
-                gear_nodes.append(dict(node=nm, keys=[[0.0, 0.0, 0.0, 0.0, 1.0, *piv_], [1.0, *q_, *piv_]]))
+                gear_nodes.append(dict(node=nm, keys=[[0.0, 0.0, 0.0, 0.0, 1.0, *piv_], [1.0, *q_, *piv_]],
+                                       opens=BAY_WITH_MISSILES))
                 log(f"plane: weapons bay door {', '.join(bp_['src'])} in node {nm}, hinged at "
-                    f"{', '.join(f'{c:.1f}' for c in piv_)}: swings {abs(math.degrees(th_)):.0f} deg shut as the gear goes up, "
-                    "open again as it comes down")
+                    f"{', '.join(f'{c:.1f}' for c in piv_)}: swings {abs(math.degrees(th_)):.0f} deg "
+                    + ("open while missiles are selected, shut on the gun (Bay doors = missiles)" if BAY_WITH_MISSILES
+                       else "shut as the gear goes up, open again as it comes down"))
         # the jet flames: at your Nozzle (or Exhaust) empties, else at the back of the fuselage (the body's middle
         # quarter, its last few percent): two if it ends in a pair, else one in the middle
         flame_k = 1

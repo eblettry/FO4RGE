@@ -325,6 +325,11 @@ SECTIONS = [
               help="planes fly from the chase view only, as Fusion Vehicles' own jets: the game's first-person "
                    "camera can't roll, so in a bank or a loop the view swings out of the cockpit. yes = allow "
                    "first person anyway", types=["plane"]),
+            F("bay_doors", "Bay doors", "choice", choices=["", "missiles"], width=8,
+              help="a plane's weapons bay doors (parts named WeaponBayDoor): empty = they swing shut as the gear "
+                   "goes up and open as it comes down; missiles = they open while missiles are selected (Q) and "
+                   "shut on the gun. 'missiles' needs a Fusion Vehicles build with weapon 'opens' (an older one "
+                   "leaves the doors as modelled: open)", types=["plane"]),
             F("mass", "Mass (kg)", width=7,
               help="its weight in kilograms; empty = worked out from its size (a sedan is about 1800)",
               types=["boat", "vehicle", "helicopter", "plane"]),
