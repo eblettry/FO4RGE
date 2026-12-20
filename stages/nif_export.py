@@ -457,6 +457,10 @@ _GUN_RE = re.compile(r"(^|[^a-z])(gun|cannon|turret|barrel|minigun|gatling)", re
 _NOTGUN_RE = re.compile(r"optic|sight|gunner|seat|sensor|camera", re.I)
 _MISSILE_RE = re.compile(r"missile|rocket|hellfire|(^|[^a-z])pods?([^a-z]|$)", re.I)
 _MISSILE_EMPTY_RE = re.compile(r"^(missile|rocket)s?([ ._-]?[a-z0-9]+)?$", re.I)
+# a gun with no part of its own (in the body, as a jet's cannon): an empty named Gun at its muzzle, fixed forward
+_GUN_EMPTY_RE = re.compile(r"^(gun|cannon)s?([ ._-]?(muzzle|port))?([ ._-]?[a-z0-9]+)?$", re.I)
+# a plane's open weapon bay (its doors hanging down): left out of where the collision starts
+_BAY_RE = re.compile(r"(^|[^a-z])(weapon[ ._-]?)?bay", re.I)
 if HELI and not PLANE:
     _rot = [o for o in objs if o.type == "MESH" and o.visible_get() and _ROTOR_RE.search(o.name)]
     for o in _rot:
@@ -525,7 +529,9 @@ elif BOATS:
                     f"{', '.join(sorted(o.name for o in _ck))[:120]}); set Front if that's wrong")
         if PLANE:
             # the collision is the body above the landing gear: the wheels carry it on the ground
-            _nb_ = [o.matrix_world @ v.co for o in _meshes if not _GEAR_RE.search(o.name) for v in o.data.vertices]
+            # (open weapon bay doors hang below the belly too: parts named Bay or WeaponBay stay out of it)
+            _nb_ = [o.matrix_world @ v.co for o in _meshes if not _GEAR_RE.search(o.name)
+                    and not _BAY_RE.search(o.name) for v in o.data.vertices]
             if _nb_ and len(_nb_) < len(_bv):
                 CAR_ZCUT = min(v.z for v in _nb_)
         if not bow and HELI:
@@ -605,7 +611,8 @@ elif BOATS:
                     "fixed facing forward, as guns on pods or stub wings are")
             for o in _meshes:                   # missile pods: parts named Missile, Rocket, Hellfire or Pod
                 if _MISSILE_RE.search(o.name) and o.name not in HELI_ROTORS and o.name not in HELI_GUN \
-                        and not _NOTGUN_RE.search(o.name):
+                        and not _NOTGUN_RE.search(o.name) and not _BAY_RE.search(o.name):
+                    # (dummy missiles shown in a plane's open weapon bay are scenery, not pods)
                     HELI_MISSILE_PODS[o.name] = [o.matrix_world @ v.co for v in o.data.vertices]
             if groups and not twin:
                 best = max(groups, key=lambda G: max(h[2][1] for h in G))
@@ -1480,12 +1487,12 @@ if COL_NAME:
                     cos = [c for c in cos if _in["L"] + m_ < (shift @ c).x < _in["R"] - m_] or cos
                     log(f"{VK}: collision stops inboard of the side {'guns' if HELI_GUN_SIDE else 'missile pods'} ({n0 - len(cos)} of {n0} points left out), "
                         "so what they fire starts outside it")
-            if HELI:
-                HELI_HULL = [shift @ c for c in cos]
             if BOAT_ZCUT is not None:
                 cos = [c for c in cos if c.z <= BOAT_ZCUT + 1e-6] or cos
             if CAR_ZCUT is not None:      # the body above the axles: the tyres carry it, nothing low scrapes
                 cos = [c for c in cos if c.z >= CAR_ZCUT - 1e-6] or cos
+            if HELI:
+                HELI_HULL = [shift @ c for c in cos]
             hb = _hull(cos)
             want = 120                                 # Havok takes at most 255 points in a hull
             while len(hb.verts) > 250 or (len(hb.verts) > want and want == 120):
@@ -2316,7 +2323,26 @@ if BOATS and pts:
                 f"({bp['how']}), {h / 70:.2f} m tall; {how}")
     gun = None
     gp = BOAT_PARTS.get(205) or BOAT_PARTS.get(204)
-    if HELI and HELI_GUN_SIDE:
+    ge_ = sorted((o for o in objs if o.type == "EMPTY" and _GUN_EMPTY_RE.match(o.name)), key=lambda o: o.name) if HELI else []
+    if ge_:
+        # guns at your Gun empties (a cannon inside the body, as a jet's): fixed, firing straight along the nose
+        mzs = []
+        for i_, e_ in enumerate(ge_, 1):
+            tip = tuple(shift @ e_.matrix_world.translation)
+            nm_ = "GunMuzzle" if len(ge_) == 1 else f"GunMuzzle{i_}"
+            old = objs.get(nm_)
+            if old is not None:
+                objs.remove(old)
+            mz = objs.new(nm_, None)
+            bpy.context.scene.collection.objects.link(mz)
+            mz.parent = root
+            mz.location = tip
+            boat_objs.append(mz)
+            mzs.append(dict(node=nm_))
+            log(f"{VK}: gun at your empty {e_.name}: fires from {nm_} at {', '.join(f'{c:.1f}' for c in tip)}, "
+                "fixed along the nose")
+        gun = dict(muzzles=mzs, fixed=True, src=[e_.name for e_ in ge_])
+    elif HELI and HELI_GUN_SIDE:
         # twin fixed guns: each side's barrels spin in their own node; the muzzles, fixed to the body at the
         # barrels' tips, fire in turn toward where you look, within a few degrees of straight ahead
         mzs = []
@@ -2408,7 +2434,10 @@ if BOATS and pts:
         # missile hitting the helicopter. The hull points out to the side (at least 40% of the way out to the pod) are
         # what's beside it: the stub wings and the fuselage's sides, not the nose
         moved = []
+        hull_lo = min((h.z for h in HELI_HULL), default=None)
         for i, tip in enumerate(tips):
+            if hull_lo is not None and tip[2] < hull_lo - 3:
+                continue                       # under the body (a plane's weapon bay): already clear of it
             band = [h for h in HELI_HULL if abs(h.x) >= 0.4 * abs(tip[0]) and (h.x > 0) == (tip[0] > 0)]
             front = max((h.y for h in band), default=None)
             if front is not None and abs(tip[0]) > 1 and tip[1] < front + 40:
@@ -2416,7 +2445,7 @@ if BOATS and pts:
                 tips[i] = (tip[0], front + 40, tip[2])
         if moved:
             log(f"{VK}: missiles start {'/'.join(moved)} units further forward, ahead of the collision beside "
-                "the pods, so a banked turn doesn't fire them into the helicopter")
+                f"the pods, so a banked turn doesn't fire them into the {VK}")
         for i, tip in enumerate(tips):
             nm = f"MissileMuzzle{i + 1}"
             old = objs.get(nm)

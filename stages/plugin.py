@@ -371,7 +371,8 @@ def aircraft_extras(v, ob, m, plugin_name, ids, kind):
         if m["gun"].get("fixed"):
             # two guns, one each side, fixed forward: they fire in turn toward where you look, a few degrees at most
             # from straight ahead, so the rounds stay clear of the helicopter
-            muz, gname, aim = m["gun"]["muzzles"], "Miniguns", {"yaw_deg": 4.0, "pitch_deg": [-20.0, 6.0]}
+            muz, gname, aim = m["gun"]["muzzles"], "Miniguns" if len(m["gun"]["muzzles"]) > 1 else "Gun", \
+                {"yaw_deg": 4.0, "pitch_deg": [-20.0, 6.0]}
         else:
             mz = {"node": m["gun"]["muzzle"], "aims": m["gun"]["aims"]}
             if m["gun"].get("spins"):
@@ -385,7 +386,8 @@ def aircraft_extras(v, ob, m, plugin_name, ids, kind):
         rid = ids.get(("PROJ", ob["static"] + "_Round"))
         if rid:
             # explosive rounds (Rounds): a 20 mm cannon's pace, each round bursting where it hits
-            v["weapons"][0].update({"name": "Cannons" if m["gun"].get("fixed") else "Nose cannon", "projectile": f"{plugin_name}|{rid}",
+            v["weapons"][0].update({"name": ("Cannon" if len(m["gun"]["muzzles"]) == 1 else "Cannons")
+                                    if m["gun"].get("fixed") else "Nose cannon", "projectile": f"{plugin_name}|{rid}",
                                     "shot_seconds": 0.15, "shots_per_charge": 60})
     ms = str(ob.get("missiles", "") or "").strip().lower()
     if m.get("missiles") and ms not in ("no", "none", "off", "0"):
