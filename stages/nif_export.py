@@ -959,6 +959,20 @@ def _boat_part(o, src_name=None):
         return
     if HELI:
         sn = src_name or o.name
+        if PLANE and _BAY_RE.search(sn):
+            # a weapons bay: its doors (modelled open) swing shut as the gear folds up, in nodes BayDoorL/R at
+            # their hinges; what's inside it (dummy missiles) goes with the gear-down parts, hidden once it's up
+            ws_ = [shift @ (o.matrix_world @ v.co) for v in o.data.vertices]
+            if ws_ and re.search(r"door", sn, re.I):
+                pid = 411 if sum(w.x for w in ws_) < 0 else 412
+                o["forge_moving"] = pid
+                bp_ = BOAT_PARTS.setdefault(pid, dict(kind="baydoor", src=[], pts=[], pivot=(0.0, 0.0, 0.0)))
+                bp_["src"].append(sn)
+                bp_["pts"].extend(ws_)
+            elif ws_:
+                o["forge_moving"] = 401
+                BOAT_PARTS.setdefault(401, dict(kind="gear", doors=False, src=[], pivot=(0.0, 0.0, 0.0)))["src"].append(sn)
+            return
         if PLANE and _GEAR_RE.search(sn):
             # the landing gear: down parts in GearDown (hidden once it's up), doors in GearDoors (shown only then)
             doors = bool(_GEARDOOR_RE.search(sn))
@@ -1870,7 +1884,7 @@ if BOATS and pts:
     # measured in game units with the boat as it goes in the nif (bow +Y, keel at 0)
     _hv = [p for p in pts if BOAT_ZCUT is None or p[2] <= (BOAT_ZCUT * SCALE + dz) + 1e-3]
     if HELI:                                     # the body's size, not the rotor disc's
-        _hv = [tuple(v.co) for n in wanted if objs[n].get("forge_moving") not in (201, 202, 401, 402)
+        _hv = [tuple(v.co) for n in wanted if objs[n].get("forge_moving") not in (201, 202, 401, 402, 411, 412)
                for v in objs[n].data.vertices] or _hv
     hull_top = (BOAT_ZCUT * SCALE + dz) if BOAT_ZCUT is not None else hi[2]
     half_beam = max(abs(p[0]) for p in _hv)
@@ -2468,6 +2482,30 @@ if BOATS and pts:
                 gear_nodes.append(dict(node=nm, closes=pid == 402))
                 log(f"plane: {', '.join(BOAT_PARTS[pid]['src'])[:120]} in node {nm}: "
                     + ("shown only once the gear is up (its doors)" if pid == 402 else "hidden once the gear is up"))
+        # weapons bay doors: each turns about its hinge (its top edge, along the body) from open, as modelled, to
+        # shut, lying flat toward the middle of the belly, as the gear goes up; a turn and place for each end
+        for pid, nm in ((411, "BayDoorL"), (412, "BayDoorR")):
+            bp_ = BOAT_PARTS.get(pid)
+            if not bp_ or not bp_["pts"]:
+                continue
+            pts_ = bp_["pts"]
+            ztop_ = max(w.z for w in pts_)
+            top_ = [w for w in pts_ if w.z > ztop_ - 1.0]
+            hx_ = sum(w.x for w in top_) / len(top_)
+            hy_ = (min(w.y for w in pts_) + max(w.y for w in pts_)) / 2
+            far_ = max(pts_, key=lambda w: (w.x - hx_) ** 2 + (w.z - ztop_) ** 2)    # its free edge
+            now_ = math.atan2(far_.z - ztop_, far_.x - hx_)
+            want_ = 0.0 if hx_ < 0 else math.pi           # flat, toward the middle
+            d_ = (want_ - now_ + math.pi) % (2 * math.pi) - math.pi
+            th_ = -d_                                      # right-handed about +Y turns the x-z angle by -th
+            piv_ = (round(hx_, 2), round(hy_, 2), round(ztop_, 2))
+            node, vs = _part_node(nm, pid, piv_)
+            if node is not None:
+                q_ = [0.0, round(math.sin(th_ / 2), 5), 0.0, round(math.cos(th_ / 2), 5)]
+                gear_nodes.append(dict(node=nm, keys=[[0.0, 0.0, 0.0, 0.0, 1.0, *piv_], [1.0, *q_, *piv_]]))
+                log(f"plane: weapons bay door {', '.join(bp_['src'])} in node {nm}, hinged at "
+                    f"{', '.join(f'{c:.1f}' for c in piv_)}: swings {abs(math.degrees(th_)):.0f} deg shut as the gear goes up, "
+                    "open again as it comes down")
         # the jet flames: at your Nozzle (or Exhaust) empties, else at the back of the fuselage (the body's middle
         # quarter, its last few percent): two if it ends in a pair, else one in the middle
         flame_k = 1

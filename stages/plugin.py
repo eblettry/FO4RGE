@@ -510,7 +510,8 @@ def plane_entry(ob, m, plugin_name, ids, skins, pc):
     plane = {"flight": {"stall_kmh": round(stall), "top_speed_kmh": round(top), "thrust": 14.0,
                         "roll_deg_per_s": 120.0, "pitch_deg_per_s": 60.0}}
     if m.get("gear"):
-        plane["gear"] = {"seconds": 3.0, "parts": [dict({"node": g["node"]}, **({"closes": True} if g.get("closes") else {}))
+        plane["gear"] = {"seconds": 3.0, "parts": [dict({"node": g["node"]}, **({"closes": True} if g.get("closes") else {}),
+                                                         **({"keys": g["keys"]} if g.get("keys") else {}))
                                                     for g in m["gear"]]}
     if m.get("nozzles"):
         plane["flames"] = {"model": "Effects\\Rocket01Projectile.nif", "node": "RocketFire01", "size": float(m.get("flame_size") or 5.0),
