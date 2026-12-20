@@ -276,7 +276,7 @@ Jets and propeller planes you fly with Fusion Vehicles' plane flight, as its jet
 - **Where it stands:** a wheel node on each gear leg, found from the gear's lowest points: the front one steers, the back ones brake. A model with fewer than three legs gets four corner nodes instead, as a helicopter.
 - **The collision:** one convex hull of the body above the gear, so it rolls on its wheels.
 - **The seat:** an empty named **Seat** on the cushion, or found under the canopy on the centreline (the rearmost seat, for a two-seater). No follower seats unless you add **Passenger** empties.
-- **Afterburner flames:** from empties named *Nozzle* or *Exhaust* at each nozzle, or found at the back of the body (two side by side, or one in the middle).
+- **Afterburner flames:** from empties named *Nozzle* or *Exhaust* at each nozzle, or found at the back of the body (two side by side, or one in the middle). The game scales a flame the same every way, so for a flat nozzle (as the F-22's) stretch its empty wide in Blender (scale it sideways, flatter than tall): FO4RGE puts up to five smaller flames side by side across it, which reads as one flat exhaust. The automatic guess can land on the tail planes' trailing edges, which reach further back than the engines on most jets; Nozzle empties fix that.
 - **Stick, gun, missiles, headlight, glass, Health, Seat adjust:** as for helicopters.
 
 Settings: **Top speed** (empty = 300 km/h; the game stutters above about 300 as it streams the world in), **Stall speed** (below it the plane can't stay up; empty = 40% of Top speed), **Mass** (empty = about 400 kg per metre of length, at least 1500), **Fuel** (coolant by default). Ailerons, flaps, elevators and rudders don't move yet.

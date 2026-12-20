@@ -2441,10 +2441,27 @@ if BOATS and pts:
                     + ("shown only once the gear is up (its doors)" if pid == 402 else "hidden once the gear is up"))
         # the jet flames: at your Nozzle (or Exhaust) empties, else at the back of the fuselage (the body's middle
         # quarter, its last few percent): two if it ends in a pair, else one in the middle
+        flame_k = 1
         ne_ = sorted((o for o in objs if o.type == "EMPTY" and _NOZZLE_EMPTY_RE.match(o.name)), key=lambda o: o.name)
         if ne_:
-            nozzles = [[round(c, 1) for c in (shift @ o.matrix_world.translation)] for o in ne_]
-            how_ = f"your empties {', '.join(o.name for o in ne_)}"
+            # an empty stretched wide (a flat, two-dimensional nozzle, as the F-22's): the game scales a flame
+            # the same every way, so several smaller flames side by side across the empty's width make it flat
+            for o in ne_:
+                sz_ = o.empty_display_size
+                cs_ = [shift @ (o.matrix_world @ Vector((a_ * sz_, b_ * sz_, c_ * sz_)))
+                       for a_ in (-1, 1) for b_ in (-1, 1) for c_ in (-1, 1)]
+                ctr_ = shift @ o.matrix_world.translation
+                w_ = max(v_.x for v_ in cs_) - min(v_.x for v_ in cs_)
+                h_ = max(v_.z for v_ in cs_) - min(v_.z for v_ in cs_)
+                k_ = max(1, min(5, round(w_ / h_))) if h_ > 1e-3 else 1
+                for i_ in range(k_):
+                    x_ = ctr_.x - w_ / 2 + w_ * (i_ + 0.5) / k_ if k_ > 1 else ctr_.x
+                    nozzles.append([round(x_, 1), round(ctr_.y, 1), round(ctr_.z, 1)])
+                if k_ > 1:
+                    flame_k = max(flame_k, k_)
+            how_ = f"your empties {', '.join(o.name for o in ne_)}" + (
+                f" ({flame_k} smaller flames side by side across each: the empties are stretched wide, a flat nozzle)"
+                if flame_k > 1 else "")
         else:
             span_ = max(abs(p_[0]) for p_ in _hv)
             mid_ = [p_ for p_ in _hv if abs(p_[0]) < 0.25 * span_]
@@ -2510,7 +2527,7 @@ if BOATS and pts:
     if HELI:
         info.update(heli=True, wheels=plane_wheels or heli_wheels, rotors=rotors)
         if PLANE:
-            info.update(plane=True, gear=gear_nodes, nozzles=nozzles)
+            info.update(plane=True, gear=gear_nodes, nozzles=nozzles, flame_size=round(5.0 / max(1, locals().get('flame_k', 1)) ** 0.5, 1))
         if gun:
             info["gun"] = {k: v for k, v in gun.items() if k != "src" and v}
         if missiles:

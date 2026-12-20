@@ -511,7 +511,7 @@ def plane_entry(ob, m, plugin_name, ids, skins, pc):
         plane["gear"] = {"seconds": 3.0, "parts": [dict({"node": g["node"]}, **({"closes": True} if g.get("closes") else {}))
                                                     for g in m["gear"]]}
     if m.get("nozzles"):
-        plane["flames"] = {"model": "Effects\\Rocket01Projectile.nif", "node": "RocketFire01", "size": 5.0,
+        plane["flames"] = {"model": "Effects\\Rocket01Projectile.nif", "node": "RocketFire01", "size": float(m.get("flame_size") or 5.0),
                            "nozzles": m["nozzles"]}
     wheels = []
     for w in whs:
