@@ -1327,8 +1327,9 @@ def run(cfg, pdir, tools, script_only=False):
         print(f"[plugin] !! Plugin to update is {pc['start_from']}, but this project builds {pc['file']}. "
               f"FO4RGE saves the plugin it builds back to Plugin to update, so it would overwrite "
               f"{os.path.basename(_sf)} (likely the plugin of the project this one was copied from). "
-              f"Set Plugin to update to {_fix}; if that file isn't there yet, copy your latest "
-              f"{pc['file']} (e.g. from build\\...\\Data) to it first, so it keeps its FormIDs")
+              f"Set Plugin to update to {_fix}. A new plugin: that file needn't exist, FO4RGE starts "
+              f"{pc['file']} fresh and saves it there. A plugin you renamed and already released: copy your "
+              f"latest {pc['file']} (e.g. from build\\...\\Data) to it first, so it keeps its FormIDs")
         return 1
     # each object's Skin suffix must be one of the Skins; a skin nobody wears is likely a typo in a row
     _sufs = {sk.get("suffix", "") for sk in cfg.get("materials", {}).get("skins", [])}
