@@ -334,6 +334,18 @@ def run(cfg, pdir, tools):
         added = 0
         for k in oused:
             if k in used:
+                if os.path.basename(k).lower().endswith("_menuhub.ini") and os.path.basename(k).lower().startswith("zzz_"):
+                    # the menu hub is the whole plugin's, written again by every build of its projects:
+                    # the newest one has the plugin as it is now
+                    differ = open(files[k], "rb").read() != open(ofiles[k], "rb").read()
+                    if os.path.getmtime(ofiles[k]) > os.path.getmtime(files[k]):
+                        files[k] = ofiles[k]
+                        arc[k] = os.path.relpath(ofiles[k], odata).replace(os.sep, "/")
+                    if differ:
+                        notes.append(f"menu hub {os.path.basename(k)}: packed the newest build's (each project "
+                                     "of this plugin writes it); if Absorb menus from differs between them, "
+                                     "set it the same in each")
+                    continue
                 if open(files[k], "rb").read() != open(ofiles[k], "rb").read():
                     problems.append(f"{nm} has a different Data\\{arc.get(k, k)} than this project: "
                                     "rename one of them")
