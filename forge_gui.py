@@ -2498,7 +2498,9 @@ class NewProject(tk.Toplevel):
             self.scale_note.config(text="type the width you want; FO4RGE works out the scale", foreground=C["hint"])
         self.scale.set("1")
         self._scale_changed()
-        self.use_tex.set(any(sl["images"] for m in meshes for sl in m.get("slots", [])))
+        # image textures, or plain material colours (the Textures step turns those into flat maps)
+        self.use_tex.set(any(sl["images"] or (sl.get("material") and not sl.get("game_bgsm"))
+                             for m in meshes for sl in m.get("slots", [])))
         self.redraw()
         n = len(meshes)
         self.read_lbl.config(foreground=C["muted"], text=f"{n} mesh{'es' if n != 1 else ''}. Pick rows and use the "
