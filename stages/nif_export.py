@@ -2451,14 +2451,38 @@ if BOATS and pts:
         # what's beside it: the stub wings and the fuselage's sides, not the nose
         moved = []
         hull_lo = min((h.z for h in HELI_HULL), default=None)
+        dropped = []
         for i, tip in enumerate(tips):
+            if PLANE and hull_lo is not None and tip[2] < hull_lo + 10:
+                # under the body (a plane's weapon bay). A missile flies straight along the nose at three times the
+                # plane's top speed, but a turning jet flies at an angle of attack, sliding belly first: seen from
+                # the plane, the missile climbs toward the belly as it passes under the front half. At 25 degrees
+                # (a hard pull) it climbs 1 unit in 5 of its way forward. Start it low enough that this line stays
+                # under the collision all the way past the nose (in the air the gear is up: nothing under it to hit)
+                k_ = math.sin(math.radians(25)) / (3 - math.cos(math.radians(25)))
+                ahead = [h for h in HELI_HULL if h.y > tip[1] and abs(h.x - tip[0]) < 60]
+                want_z = min([h.z - (h.y - tip[1]) * k_ for h in ahead] + [hull_lo]) - 20
+                if want_z < 4.0:
+                    # not that much room under it: start it in front of the nose instead, where nothing is ahead
+                    front = max(h.y for h in HELI_HULL)
+                    nose_lo = min((h.z for h in HELI_HULL if h.y > front - 80), default=hull_lo)
+                    tips[i] = (tip[0] * 0.5, front + 40, max(nose_lo - 20, 4.0))
+                    dropped.append(f"(in front of the nose)")
+                    continue
+                if tip[2] > want_z:
+                    dropped.append(f"{tip[2] - want_z:.0f} units lower")
+                    tips[i] = (tip[0], tip[1], want_z)
+                continue
             if hull_lo is not None and tip[2] < hull_lo - 3:
-                continue                       # under the body (a plane's weapon bay): already clear of it
+                continue                       # under the body: already clear of it
             band = [h for h in HELI_HULL if abs(h.x) >= 0.4 * abs(tip[0]) and (h.x > 0) == (tip[0] > 0)]
             front = max((h.y for h in band), default=None)
             if front is not None and abs(tip[0]) > 1 and tip[1] < front + 40:
                 moved.append(f"{front + 40 - tip[1]:.0f}")
                 tips[i] = (tip[0], front + 40, tip[2])
+        if dropped:
+            log(f"{VK}: missiles start {', '.join(dropped)}: a turning jet slides belly first onto what it fires, so "
+                f"they start low enough to pass under the collision (its bottom at {hull_lo:.1f}) all the way past the nose")
         if moved:
             log(f"{VK}: missiles start {'/'.join(moved)} units further forward, ahead of the collision beside "
                 f"the pods, so a banked turn doesn't fire them into the {VK}")
