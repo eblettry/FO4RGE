@@ -504,6 +504,10 @@ for part in job["parts"]:
     col_img = resolve(col_node.image) if col_node is not None else None
     if col_img is not None:
         w, h = pow2(col_img.size[0]), pow2(col_img.size[1])
+        if max(col_img.size[0], col_img.size[1]) > MAXSIZE:
+            print(f"[textures] {base}: {col_img.name} is {col_img.size[0]}x{col_img.size[1]}, made {w}x{h} "
+                  f"(Largest size in Textures is {MAXSIZE}; set it to {max(col_img.size[0], col_img.size[1])} "
+                  "to keep the full detail)", flush=True)
     else:
         w = h = 64
     src = f"{col_img.name} {col_img.size[0]}x{col_img.size[1]}" if col_img else None
