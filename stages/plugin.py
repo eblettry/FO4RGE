@@ -897,8 +897,13 @@ def generate(cfg, pdir, result_path, ini_dir):
                     L.append(f"    SayID('PROJ', {q(ob['static'] + '_Round')});")
                 if kind in ("helicopter", "plane") and (am_ is None or am_.get("missiles")) \
                         and str(ob.get("missiles", "") or "").strip().lower() not in ("no", "none", "off", "0") \
-                        and f"    SayMissiles({q(ob['static'] + '_Missile')});" not in L:
-                    L.append(f"    SayMissiles({q(ob['static'] + '_Missile')});")
+                        and not any(l_.startswith(f"    SayMissiles({q(ob['static'] + '_Missile')}") for l_ in L):
+                    # a plane's missile flies at three times its top speed, so a diving jet can't catch it
+                    try:
+                        _top = float(ob.get("top_speed") or 300) if kind == "plane" else 0.0
+                    except ValueError:
+                        _top = 300.0
+                    L.append(f"    SayMissiles({q(ob['static'] + '_Missile')}, {int(round(3 * _top / 3.6 * 70, -2))});")
                 ba = beam_args(ob)
                 if ba:
                     L.append(f"    MakeBeam({q(ob['static'] + '_Beam')}, {ba[0]}, {ba[1]}, {ba[2]});")

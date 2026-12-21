@@ -1250,7 +1250,7 @@ end;
 // Fusion Vehicles' catalog names a record (MyMod.esp|000801)
 // a vehicle's missiles: the game's own missile launcher and its ammo, found by their EditorIDs (or the launcher
 // by the ammo it takes), so the catalog can name them
-procedure SayMissiles(edid: string);
+procedure SayMissiles(edid: string; minSpeed: integer);
 var
   ammo, wpn, g, r, t, proj: IInterface;
   i: integer;
@@ -1278,7 +1278,8 @@ begin
   logSL.Add('FORGE-ID VAMMO missile ' + GetFileName(GetFile(ammo)) + '|' + IntToHex(FormID(ammo) and $FFFFFF, 6));
   Say('missiles: ' + EditorID(wpn) + ' firing ' + EditorID(ammo));
   // its own faster missile: the game's flies at about the speed of a helicopter at full tilt, so a turning
-  // helicopter catches its own missile; this one leaves it well behind
+  // helicopter catches its own missile; this one leaves it well behind. A plane's is faster still
+  // (minSpeed: about three times its top speed), or the plane flies into the missile it just fired
   proj := Own('PROJ', edid);
   if not Assigned(proj) then begin
     t := LinksTo(ElementByPath(ammo, 'DNAM\Projectile'));
@@ -1294,7 +1295,8 @@ begin
     SetElementEditValues(proj, 'EDID', edid);
   end;
   spd := GetElementNativeValues(proj, 'DNAM\Speed');
-  if spd < 6000 then SetElementNativeValues(proj, 'DNAM\Speed', 6000);
+  if minSpeed < 6000 then minSpeed := 6000;
+  if spd < minSpeed then SetElementNativeValues(proj, 'DNAM\Speed', minSpeed);
   Say('missiles: ' + edid + ' flies at ' + GetElementEditValues(proj, 'DNAM\Speed') + ' (the game''s missile: ' + FloatToStr(spd) + ')');
   logSL.Add('FORGE-ID PROJ ' + edid + ' ' + IntToHex(FormID(proj) and $FFFFFF, 6));
 end;
