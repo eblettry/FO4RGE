@@ -447,7 +447,7 @@ def _glass_why(sh, bgsm, tex, src_mat):
     if pb is not None and not pb.inputs["Alpha"].is_linked and pb.inputs["Alpha"].default_value < 0.95:
         return f"the blend's material is see-through ({max(0.27, pb.inputs['Alpha'].default_value):.0%} opaque in game)"
     return None
-# Bay doors = missiles: the weapons bay opens with the missiles (Fusion Vehicles' weapon 'opens'), not with the gear
+# Bay doors = missiles: the weapons bay opens with the missiles (Fusion Vehicles' bay_doors and a "bay" weapon), not with the gear
 BAY_WITH_MISSILES = str((BOATS[0] if BOATS else {}).get("bay_doors", "") or "").strip().lower() == "missiles"
 
 
@@ -2500,7 +2500,7 @@ if BOATS and pts:
         if missiles:
             log(f"{VK}: missiles fire from {', '.join(missiles)} ({how}): "
                 + "; ".join(', '.join(f'{c:.1f}' for c in t) for t in tips))
-    gear_nodes, nozzles = [], []
+    gear_nodes, nozzles, bay_nodes = [], [], []
     if PLANE:
         for pid, nm in ((401, "GearDown"), (402, "GearDoors")):
             node, vs = _part_node(nm, pid, (0.0, 0.0, 0.0))
@@ -2526,13 +2526,20 @@ if BOATS and pts:
             th_ = -d_                                      # right-handed about +Y turns the x-z angle by -th
             piv_ = (round(hx_, 2), round(hy_, 2), round(ztop_, 2))
             node, vs = _part_node(nm, pid, piv_)
-            if node is not None:
+            if node is not None and BAY_WITH_MISSILES:
+                # Fusion Vehicles' own bay doors (plane bay_doors): shut in the nif, they turn deg about their hinge
+                # (the node's origin) to open while a 'bay' weapon (the missiles) is selected in the air
+                node.rotation_mode = "QUATERNION"
+                node.rotation_quaternion = (math.cos(th_ / 2), 0.0, math.sin(th_ / 2), 0.0)
+                bay_nodes.append(dict(node=nm, axis=[0.0, 1.0, 0.0], deg=round(-math.degrees(th_), 2)))
+            elif node is not None:
                 q_ = [0.0, round(math.sin(th_ / 2), 5), 0.0, round(math.cos(th_ / 2), 5)]
-                gear_nodes.append(dict(node=nm, keys=[[0.0, 0.0, 0.0, 0.0, 1.0, *piv_], [1.0, *q_, *piv_]],
-                                       opens=BAY_WITH_MISSILES))
+                gear_nodes.append(dict(node=nm, keys=[[0.0, 0.0, 0.0, 0.0, 1.0, *piv_], [1.0, *q_, *piv_]]))
+            if node is not None:
                 log(f"plane: weapons bay door {', '.join(bp_['src'])} in node {nm}, hinged at "
                     f"{', '.join(f'{c:.1f}' for c in piv_)}: swings {abs(math.degrees(th_)):.0f} deg "
-                    + ("open while missiles are selected, shut on the gun (Bay doors = missiles)" if BAY_WITH_MISSILES
+                    + ("shut in the nif, open while missiles are selected in the air (Bay doors = missiles: Fusion "
+                       "Vehicles' bay_doors)" if BAY_WITH_MISSILES
                        else "shut as the gear goes up, open again as it comes down"))
         # the jet flames: at your Nozzle (or Exhaust) empties, else at the back of the fuselage (the body's middle
         # quarter, its last few percent): two if it ends in a pair, else one in the middle
@@ -2622,7 +2629,7 @@ if BOATS and pts:
     if HELI:
         info.update(heli=True, wheels=plane_wheels or heli_wheels, rotors=rotors)
         if PLANE:
-            info.update(plane=True, gear=gear_nodes, nozzles=nozzles, flame_size=round(5.0 / max(1, locals().get('flame_k', 1)) ** 0.5, 1))
+            info.update(plane=True, gear=gear_nodes, bay_doors=bay_nodes, nozzles=nozzles, flame_size=round(5.0 / max(1, locals().get('flame_k', 1)) ** 0.5, 1))
         if gun:
             info["gun"] = {k: v for k, v in gun.items() if k != "src" and v}
         if missiles:

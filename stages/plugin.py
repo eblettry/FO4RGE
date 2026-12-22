@@ -405,12 +405,10 @@ def aircraft_extras(v, ob, m, plugin_name, ids, kind):
             pid = ids.get(("PROJ", ob["static"] + "_Missile"))
             if pid:   # its own faster missile, so a turning helicopter doesn't catch it
                 msl["projectile"] = f"{plugin_name}|{pid}"
-            # Bay doors = missiles: the bay doors open while the missiles are selected (Fusion Vehicles' weapon
-            # 'opens': 0 shut, 1 open, the other way round from the gear's 0 down / 1 up)
-            bay_ = [{"node": g["node"], "keys": [[1.0 - k[0], *k[1:]] for k in reversed(g["keys"])]}
-                    for g in m.get("gear") or [] if g.get("opens") and g.get("keys")]
-            if bay_:
-                msl["opens"] = {"seconds": 1.0, "parts": bay_}
+            # Bay doors = missiles: the plane's bay doors (Fusion Vehicles' bay_doors) open while the missiles
+            # are selected in the air, as for bombs
+            if m.get("bay_doors"):
+                msl["bay"] = True
             v.setdefault("weapons", []).append(msl)
         else:
             print(f"[plugin] !! {kind} {ob['static']}: the missile launcher wasn't found, so no missiles")
@@ -518,7 +516,9 @@ def plane_entry(ob, m, plugin_name, ids, skins, pc):
     if m.get("gear"):
         plane["gear"] = {"seconds": 3.0, "parts": [dict({"node": g["node"]}, **({"closes": True} if g.get("closes") else {}),
                                                          **({"keys": g["keys"]} if g.get("keys") else {}))
-                                                    for g in m["gear"] if not g.get("opens")]}
+                                                    for g in m["gear"]]}
+    if m.get("bay_doors"):
+        plane["bay_doors"] = {"seconds": 1.0, "parts": [dict(g) for g in m["bay_doors"]]}
     if m.get("nozzles"):
         plane["flames"] = {"model": "Effects\\Rocket01Projectile.nif", "node": "RocketFire01", "size": float(m.get("flame_size") or 5.0),
                            "nozzles": m["nozzles"]}
