@@ -1104,6 +1104,17 @@ DLCS = ["DLCRobot.esm", "DLCworkshop01.esm", "DLCCoast.esm", "DLCworkshop02.esm"
         "DLCNukaWorld.esm"]
 
 
+def _xedit_saved_to(log_path, name):
+    """the path FO4Edit's log says it saved `name` to ('Saving: ...'), or ''"""
+    try:
+        text = open(log_path, encoding="utf-8", errors="replace").read()
+    except OSError:
+        return ""
+    import re
+    found = [m.group(1).strip() for m in re.finditer(r"Saving:\s*(.+)", text) if name.lower() in m.group(1).lower()]
+    return found[-1] if found else ""
+
+
 def game_plugins_txt():
     """the game's own load order (what your mod manager or the launcher wrote)"""
     base = os.environ.get("LOCALAPPDATA", "")
@@ -1427,7 +1438,9 @@ def run(cfg, pdir, tools, script_only=False):
             shutil.copy2(source, live)
         else:
             print(f"[plugin] no existing {name}: FO4Edit will create a new one")
-        cmd = [xedit, f"-script:{script}", "-autoload", "-autoexit",
+        # -D: FO4Edit otherwise takes the game's folder from the registry, which can be another copy of the game than
+        # Settings' Data folder: it then loads and saves there, and the plugin never shows up here.
+        cmd = [xedit, f"-D:{os.path.normpath(data)}", f"-script:{script}", "-autoload", "-autoexit",
                f"-P:{os.path.join(work, 'plugins.txt')}", f"-R:{os.path.join(work, 'fo4edit_log.txt')}"]
         before = _hash(live)
         print("[plugin] running FO4Edit. FO4Edit 4.1.5 needs two clicks (newer builds do it alone):", flush=True)
@@ -1447,6 +1460,14 @@ def run(cfg, pdir, tools, script_only=False):
             print("[plugin] !! the script left no result: see build\\_work\\fo4edit_log.txt")
         elif passed and not os.path.isfile(live):
             print(f"[plugin] !! the script passed but there is no Data\\{name} afterwards")
+            saved = _xedit_saved_to(os.path.join(work, "fo4edit_log.txt"), name)
+            if saved and os.path.normcase(os.path.normpath(saved)) != os.path.normcase(os.path.normpath(live)):
+                print(f"[plugin]    FO4Edit saved it to {saved} instead: that is another Data folder than")
+                print(f"[plugin]    Settings' Data folder ({data}). Set Data folder to the game you play, or delete that copy")
+            else:
+                print("[plugin]    FO4Edit may not have saved: close it only once it says 'You can close this application now',")
+                print("[plugin]    and wait for 'Done saving'. If you run FO4RGE through Mod Organizer 2, start it outside MO2:")
+                print("[plugin]    MO2 sends new files to its overwrite folder, not the game's Data folder")
         elif passed and before is not None and _hash(live) == before:
             print(f"[plugin] note: {name} is unchanged. Either it was already up to date (fine),")
             print("[plugin]       or FO4Edit didn't save (it should say 'Done saving' as it closes).")
